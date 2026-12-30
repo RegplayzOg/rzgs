@@ -11,13 +11,13 @@ Connect to it with [rzgc](https://github.com/RegplayzOg/rzgc) on Windows and Lin
 | Your PC | File | How to install |
 | --- | --- | --- |
 | **Windows 10 and 11** | [rzgs-windows-x64-setup.exe](https://github.com/RegplayzOg/rzgs/releases/latest/download/rzgs-windows-x64-setup.exe) | Open it and follow the steps |
-| **Arch Linux** | [rzgs-arch-x86_64.pkg.tar.zst](https://github.com/RegplayzOg/rzgs/releases/latest/download/rzgs-arch-x86_64.pkg.tar.zst) | `sudo pacman -U` and the file name |
-| **Ubuntu 24.04** | [rzgs-ubuntu-24.04-amd64.deb](https://github.com/RegplayzOg/rzgs/releases/latest/download/rzgs-ubuntu-24.04-amd64.deb) | `sudo apt install ./` and the file name |
+| **Arch Linux** | [rzgs-arch-x86_64.pkg.tar.zst](https://github.com/RegplayzOg/rzgs/releases/latest/download/rzgs-arch-x86_64.pkg.tar.zst) | Download it, then `sudo pacman -U ./` and the file name |
+| **Ubuntu 24.04** | [rzgs-ubuntu-24.04-amd64.deb](https://github.com/RegplayzOg/rzgs/releases/latest/download/rzgs-ubuntu-24.04-amd64.deb) | Download it, then `sudo apt install ./` and the file name |
 | **Other Linux** | [rzgs-linux-x86_64.AppImage](https://github.com/RegplayzOg/rzgs/releases/latest/download/rzgs-linux-x86_64.AppImage) | Allow it to run, start it once with `--install`, restart the PC, then open it |
 
 - **Windows warns you about the file?** The installer is not signed. Click **More info**, then **Run anyway**.
 - **Do you have Apollo on Windows?** The installer takes over your settings and paired devices and then removes Apollo, so you don't have to pair again.
-- **Linux is new and little tested.** The file browser and the virtual screen only work on Windows for now. The AppImage can't show a GNOME or KDE desktop on Wayland, so use X11 there, or one of the packages above.
+- **Linux is new and little tested.** The file browser and the virtual screen only work on Windows for now. The AppImage can't show a GNOME or KDE desktop on Wayland, so use X11 there, or one of the packages above. If you move the AppImage later, run `--install` again, because the start-up file remembers where it is.
 - **The app doesn't open?** It needs a working graphics driver. Without one you can still use the web page: `https://localhost:47990`
 
 Something doesn't work? [Tell me here](https://github.com/RegplayzOg/rzgs/issues).
