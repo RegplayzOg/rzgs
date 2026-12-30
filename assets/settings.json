@@ -1,0 +1,1695 @@
+[
+ {
+  "id": "general",
+  "tab": "General",
+  "name": "General",
+  "items": [
+   {
+    "key": "sunshine_name",
+    "label": "PC name",
+    "more": "The name displayed by Moonlight. If not specified, the PC's hostname is used",
+    "kind": "text",
+    "default": "",
+    "hint": "rzgs",
+    "desc": "The name your devices see."
+   },
+   {
+    "key": "enable_pairing",
+    "label": "Let new devices pair",
+    "more": "Enable pairing for the Moonlight client. This allows the client to authenticate with the host and establish a secure connection.",
+    "kind": "toggle",
+    "default": "enabled",
+    "desc": "Turn off once all your devices are paired."
+   },
+   {
+    "key": "enable_discovery",
+    "label": "Show this PC on your home network",
+    "more": "When disabled, you'll need to manually enter host IP on the client to pair.",
+    "kind": "toggle",
+    "default": "enabled",
+    "desc": "When off, you type its address on the device instead."
+   },
+   {
+    "key": "system_tray",
+    "label": "Icon next to the clock",
+    "more": "Whether to show rzgs icon in the system tray",
+    "kind": "toggle",
+    "default": "enabled",
+    "desc": "Shows the rzgs icon in the taskbar."
+   },
+   {
+    "key": "hide_tray_controls",
+    "label": "Hide the stop and restart buttons",
+    "more": "Do not show \"Force Stop\", \"Restart\" and \"Quit\" in tray menu.",
+    "kind": "toggle",
+    "default": "disabled",
+    "on": [
+     "windows"
+    ],
+    "desc": "Takes them out of the menu of the icon next to the clock.",
+    "rare": true
+   },
+   {
+    "key": "global_prep_cmd",
+    "label": "Commands before and after every app",
+    "more": "Configure a list of commands to be executed before or after running any application. If any of the specified preparation commands fail, the application launch process will be aborted.",
+    "kind": "steps",
+    "default": "[]",
+    "desc": "The first runs before an app starts, the second after it ends. If one fails, the app does not start.",
+    "rare": true
+   },
+   {
+    "key": "global_state_cmd",
+    "label": "Commands when you join and leave",
+    "more": "Configure a list of commands to be executed when resuming(first client connects when no clients are connected) or pausing(all clients disconnect) any application. Do commands for resume and Undo command for pause. Please make sure to clean up any side effects of the commands in the preparation undo commands. Please note that pause command will not be executed when the session terminates.",
+    "kind": "steps",
+    "default": "[]",
+    "desc": "The first runs when a device joins, the second when the last one leaves.",
+    "rare": true
+   },
+   {
+    "key": "server_cmd",
+    "label": "Commands for your devices",
+    "more": "Configure a list of commands to be executed when called from client during streaming.",
+    "kind": "commands",
+    "default": "[]",
+    "desc": "Commands you can run on this PC from the menu on your device.",
+    "rare": true
+   },
+   {
+    "key": "min_log_level",
+    "label": "How much to write in the log",
+    "more": "The minimum log level printed to standard out",
+    "kind": "choice",
+    "default": "2",
+    "choices": [
+     {
+      "value": "0",
+      "label": "Everything"
+     },
+     {
+      "value": "1",
+      "label": "A lot"
+     },
+     {
+      "value": "2",
+      "label": "Normal"
+     },
+     {
+      "value": "3",
+      "label": "Warnings and errors"
+     },
+     {
+      "value": "4",
+      "label": "Only errors"
+     },
+     {
+      "value": "5",
+      "label": "Only crashes"
+     },
+     {
+      "value": "6",
+      "label": "Nothing"
+     }
+    ],
+    "desc": "Choose more when you are looking for a problem.",
+    "rare": true
+   },
+   {
+    "key": "notify_pre_releases",
+    "label": "Tell me about test versions",
+    "more": "Whether to be notified of new pre-release versions of rzgs",
+    "kind": "toggle",
+    "default": "disabled",
+    "desc": "Only shown on the web page.",
+    "rare": true
+   }
+  ]
+ },
+ {
+  "id": "input",
+  "tab": "Controls",
+  "name": "Controls",
+  "items": [
+   {
+    "key": "mouse",
+    "label": "Mouse",
+    "more": "Allows guests to control the host system with the mouse",
+    "kind": "toggle",
+    "default": "enabled",
+    "desc": "Your devices can move the mouse."
+   },
+   {
+    "key": "keyboard",
+    "label": "Keyboard",
+    "more": "Allows guests to control the host system with the keyboard",
+    "kind": "toggle",
+    "default": "enabled",
+    "desc": "Your devices can type."
+   },
+   {
+    "key": "controller",
+    "label": "Controllers",
+    "more": "Allows guests to control the host system with a gamepad / controller",
+    "kind": "toggle",
+    "default": "enabled",
+    "desc": "Your devices can use a game controller."
+   },
+   {
+    "key": "gamepad",
+    "label": "Controller type",
+    "more": "Choose which type of gamepad to emulate on the host",
+    "kind": "choice",
+    "default": "auto",
+    "choices": [
+     {
+      "value": "auto",
+      "label": "Automatic"
+     },
+     {
+      "value": "ds5",
+      "label": "PS5",
+      "on": [
+       "linux"
+      ]
+     },
+     {
+      "value": "switch",
+      "label": "Switch Pro",
+      "on": [
+       "linux"
+      ]
+     },
+     {
+      "value": "xone",
+      "label": "Xbox One",
+      "on": [
+       "linux"
+      ]
+     },
+     {
+      "value": "ds4",
+      "label": "PS4",
+      "on": [
+       "windows"
+      ]
+     },
+     {
+      "value": "x360",
+      "label": "Xbox 360",
+      "on": [
+       "windows"
+      ]
+     }
+    ],
+    "desc": "The controller your games see."
+   },
+   {
+    "key": "forward_rumble",
+    "label": "Controller vibration",
+    "more": "Forward Rumble Messages to clients",
+    "kind": "toggle",
+    "default": "enabled",
+    "desc": "Sends vibration to your device."
+   },
+   {
+    "key": "native_pen_touch",
+    "label": "Touch and pen",
+    "more": "When enabled, rzgs will pass through native pen/touch events from Moonlight clients. This can be useful to disable for older applications without native pen/touch support.",
+    "kind": "toggle",
+    "default": "enabled",
+    "on": [
+     "windows",
+     "linux"
+    ],
+    "desc": "Turn off if an old program does not react to touch."
+   },
+   {
+    "key": "high_resolution_scrolling",
+    "label": "Smooth scrolling",
+    "more": "When enabled, rzgs will pass through high resolution scroll events from Moonlight clients. This can be useful to disable for older applications that scroll too fast with high resolution scroll events.",
+    "kind": "toggle",
+    "default": "enabled",
+    "desc": "Turn off if an old program scrolls too fast.",
+    "rare": true
+   },
+   {
+    "key": "key_rightalt_to_key_win",
+    "label": "Right Alt works as the Windows key",
+    "more": "It may be possible that you cannot send the Windows Key from Moonlight directly. In those cases it may be useful to make rzgs think the Right Alt key is the Windows key",
+    "kind": "toggle",
+    "default": "disabled",
+    "on": [
+     "windows"
+    ],
+    "desc": "For devices that cannot send the Windows key.",
+    "rare": true
+   },
+   {
+    "key": "always_send_scancodes",
+    "label": "Send keys the way games expect",
+    "more": "Sending scancodes enhances compatibility with games and apps but may result in incorrect keyboard input from certain clients that aren't using a US English keyboard layout. Enable if keyboard input is not working at all in certain applications. Disable if keys on the client are generating the wrong input on the host.",
+    "kind": "toggle",
+    "default": "enabled",
+    "on": [
+     "windows"
+    ],
+    "desc": "Turn off if a non-US keyboard types the wrong letters.",
+    "rare": true
+   },
+   {
+    "key": "key_repeat_delay",
+    "label": "Wait before a held key repeats",
+    "more": "Control how fast keys will repeat themselves. The initial delay in milliseconds before repeating keys.",
+    "kind": "number",
+    "default": "500",
+    "whole": true,
+    "desc": "In milliseconds. 1000 is one second.",
+    "rare": true
+   },
+   {
+    "key": "key_repeat_frequency",
+    "label": "How fast a held key repeats",
+    "more": "How often keys repeat every second. This configurable option supports decimals.",
+    "kind": "number",
+    "default": "24.9",
+    "desc": "Times per second.",
+    "rare": true
+   },
+   {
+    "key": "back_button_timeout",
+    "label": "Hold Back to press Home",
+    "more": "If the Back/Select button is held down for the specified number of milliseconds, a Home/Guide button press is emulated. If set to a value < 0 (default), holding the Back/Select button will not emulate the Home/Guide button.",
+    "kind": "number",
+    "default": "-1",
+    "whole": true,
+    "on": [
+     "windows",
+     "linux"
+    ],
+    "desc": "How long to hold it, in milliseconds. -1 turns it off.",
+    "rare": true
+   },
+   {
+    "key": "ds4_back_as_touchpad_click",
+    "label": "Back presses the touchpad",
+    "more": "When forcing DS4 emulation, map Back/Select to Touchpad Click",
+    "kind": "toggle",
+    "default": "enabled",
+    "on": [
+     "windows"
+    ],
+    "desc": "Only for the PS4 controller type.",
+    "rare": true
+   },
+   {
+    "key": "motion_as_ds4",
+    "label": "PS4 type for controllers with motion",
+    "kind": "toggle",
+    "default": "enabled",
+    "on": [
+     "windows"
+    ],
+    "desc": "Only when the controller type is Automatic.",
+    "rare": true
+   },
+   {
+    "key": "touchpad_as_ds4",
+    "label": "PS4 type for controllers with a touchpad",
+    "kind": "toggle",
+    "default": "enabled",
+    "on": [
+     "windows"
+    ],
+    "desc": "Only when the controller type is Automatic.",
+    "rare": true
+   },
+   {
+    "key": "enable_input_only_mode",
+    "label": "Add an app without picture or sound",
+    "more": "Add an Input Only app entry. When enabled, the app list will only show the current running app and the Input Only entry when streaming. The Input Only entry will not receive any image or audio. Useful for operating the desktop on TV or connecting peripherals which the TV doesn't support with a phone.",
+    "kind": "toggle",
+    "default": "disabled",
+    "on": [
+     "windows"
+    ],
+    "desc": "For using a device only as a keyboard, mouse or controller.",
+    "rare": true
+   }
+  ]
+ },
+ {
+  "id": "av",
+  "tab": "Screen and sound",
+  "name": "Screen and sound",
+  "items": [
+   {
+    "key": "stream_audio",
+    "label": "Send sound",
+    "kind": "toggle",
+    "default": "enabled",
+    "desc": "Your devices hear what this PC plays."
+   },
+   {
+    "key": "dd_configuration_option",
+    "label": "What to do with your screens",
+    "kind": "choice",
+    "default": "disabled",
+    "choices": [
+     {
+      "value": "disabled",
+      "label": "Leave them alone"
+     },
+     {
+      "value": "verify_only",
+      "label": "Check that the streamed one is on"
+     },
+     {
+      "value": "ensure_active",
+      "label": "Turn the streamed one on"
+     },
+     {
+      "value": "ensure_primary",
+      "label": "Make the streamed one the main screen"
+     },
+     {
+      "value": "ensure_only_display",
+      "label": "Turn off all the others"
+     }
+    ],
+    "on": [
+     "windows"
+    ],
+    "desc": "What happens to them while you stream."
+   },
+   {
+    "key": "dd_resolution_option",
+    "label": "Screen size while streaming",
+    "kind": "choice",
+    "default": "auto",
+    "choices": [
+     {
+      "value": "disabled",
+      "label": "Leave as it is"
+     },
+     {
+      "value": "auto",
+      "label": "Same as the device"
+     },
+     {
+      "value": "manual",
+      "label": "Choose one"
+     }
+    ],
+    "on": [
+     "windows"
+    ],
+    "when": [
+     [
+      "dd_configuration_option",
+      "!disabled"
+     ]
+    ],
+    "desc": "Goes back to normal afterwards."
+   },
+   {
+    "key": "dd_manual_resolution",
+    "label": "Your screen size",
+    "kind": "text",
+    "default": "",
+    "hint": "2560x1440",
+    "on": [
+     "windows"
+    ],
+    "when": [
+     [
+      "dd_resolution_option",
+      "manual"
+     ],
+     [
+      "dd_configuration_option",
+      "!disabled"
+     ]
+    ],
+    "desc": "For example 2560x1440."
+   },
+   {
+    "key": "dd_refresh_rate_option",
+    "label": "Screen speed while streaming",
+    "kind": "choice",
+    "default": "auto",
+    "choices": [
+     {
+      "value": "disabled",
+      "label": "Leave as it is"
+     },
+     {
+      "value": "auto",
+      "label": "Same as the device"
+     },
+     {
+      "value": "manual",
+      "label": "Choose one"
+     }
+    ],
+    "on": [
+     "windows"
+    ],
+    "when": [
+     [
+      "dd_configuration_option",
+      "!disabled"
+     ]
+    ],
+    "desc": "How many frames per second the screen shows."
+   },
+   {
+    "key": "dd_manual_refresh_rate",
+    "label": "Your screen speed",
+    "kind": "text",
+    "default": "",
+    "hint": "59.9558",
+    "on": [
+     "windows"
+    ],
+    "when": [
+     [
+      "dd_refresh_rate_option",
+      "manual"
+     ],
+     [
+      "dd_configuration_option",
+      "!disabled"
+     ]
+    ],
+    "desc": "For example 60 or 120."
+   },
+   {
+    "key": "dd_hdr_option",
+    "label": "HDR while streaming",
+    "kind": "choice",
+    "default": "auto",
+    "choices": [
+     {
+      "value": "disabled",
+      "label": "Leave as it is"
+     },
+     {
+      "value": "auto",
+      "label": "Same as the device"
+     }
+    ],
+    "on": [
+     "windows"
+    ],
+    "when": [
+     [
+      "dd_configuration_option",
+      "!disabled"
+     ]
+    ],
+    "desc": "Brighter and richer colours, if both screens can show them."
+   },
+   {
+    "key": "headless_mode",
+    "label": "Always use a virtual screen",
+    "more": "Start rzgs in headless mode. When enabled, all apps will start in virtual display.",
+    "kind": "toggle",
+    "default": "disabled",
+    "on": [
+     "windows"
+    ],
+    "desc": "Streams a separate screen, so your real one is left alone."
+   },
+   {
+    "key": "max_bitrate",
+    "label": "Most data to use",
+    "more": "The maximum bitrate (in Kbps) that rzgs will encode the stream at. If set to 0, it will always use the bitrate requested by the client.",
+    "kind": "number",
+    "default": "0",
+    "whole": true,
+    "desc": "In Kbps. 20000 is 20 Mbps. 0 means no limit."
+   },
+   {
+    "key": "output_name",
+    "label": "Which screen to stream",
+    "more": "Manually specify a display device id to use for capture. If unset, the primary display is captured. Note: If you specified a GPU above, this display must be connected to that GPU. During rzgs startup, you should see the list of detected displays. Below is an example; the actual output can be found in the Troubleshooting tab.",
+    "kind": "text",
+    "default": "",
+    "desc": "Its display id. Leave empty for the main screen.",
+    "rare": true
+   },
+   {
+    "key": "adapter_name",
+    "label": "Which graphics card to use",
+    "more": "Manually specify a GPU to use for capture. If unset, the GPU is chosen automatically. We strongly recommend leaving this field blank to use automatic GPU selection! Note: This GPU must have a display connected and powered on. The appropriate values can be found using the following command:",
+    "kind": "text",
+    "default": "",
+    "on": [
+     "windows",
+     "linux"
+    ],
+    "desc": "Its name. Leave empty to choose automatically.",
+    "rare": true
+   },
+   {
+    "key": "fallback_mode",
+    "label": "Screen size when a device asks for none",
+    "more": "rzgs will use this mode when the client does not provide a mode or when the app is launched through the web UI. Format: [Width]x[Height]x[FPS]",
+    "kind": "text",
+    "default": "",
+    "hint": "1920x1080x60",
+    "desc": "Width x height x frames per second.",
+    "rare": true
+   },
+   {
+    "key": "dd_mode_remapping",
+    "label": "Swap screen sizes",
+    "kind": "remap",
+    "default": "",
+    "on": [
+     "windows"
+    ],
+    "when": [
+     [
+      "dd_configuration_option",
+      "!disabled"
+     ]
+    ],
+    "desc": "Use a different size when a device asks for a certain one.",
+    "rare": true
+   },
+   {
+    "key": "dd_config_revert_delay",
+    "label": "Wait before the screen goes back",
+    "more": "Additional delay in milliseconds to wait before reverting configuration when the app has been closed or the last session terminated. Main purpose is to provide a smoother transition when quickly switching between apps.",
+    "kind": "number",
+    "default": "3000",
+    "min": 0.0,
+    "whole": true,
+    "on": [
+     "windows"
+    ],
+    "when": [
+     [
+      "dd_configuration_option",
+      "!disabled"
+     ]
+    ],
+    "desc": "In milliseconds. 1000 is one second.",
+    "rare": true
+   },
+   {
+    "key": "dd_config_revert_on_disconnect",
+    "label": "Put the screen back when everyone leaves",
+    "kind": "toggle",
+    "default": "disabled",
+    "on": [
+     "windows"
+    ],
+    "when": [
+     [
+      "dd_configuration_option",
+      "!disabled"
+     ]
+    ],
+    "desc": "When off, it goes back once the app is closed.",
+    "rare": true
+   },
+   {
+    "key": "dd_wa_hdr_toggle_delay",
+    "label": "Fix HDR colours that look too strong",
+    "kind": "number",
+    "default": "0",
+    "min": 0.0,
+    "max": 3000.0,
+    "whole": true,
+    "on": [
+     "windows"
+    ],
+    "when": [
+     [
+      "dd_configuration_option",
+      "!disabled"
+     ]
+    ],
+    "desc": "Turns HDR off and on for this many milliseconds. 0 does nothing.",
+    "rare": true
+   },
+   {
+    "key": "double_refreshrate",
+    "label": "Run the virtual screen at double speed",
+    "more": "Double the requested refresh rate when creating virtual displays, streamed refresh rate still remain the same. Can potentially improve stutter problem on some systems.",
+    "kind": "toggle",
+    "default": "disabled",
+    "on": [
+     "windows"
+    ],
+    "desc": "Can help when the picture stutters.",
+    "rare": true
+   },
+   {
+    "key": "isolated_virtual_display_option",
+    "label": "Keep the mouse on the virtual screen",
+    "more": "This makes the display isolated from all other display and contains mouse movements to the virtual screen. This reorganizes the displays such that the all other displays are to the left of the virtual display.",
+    "kind": "toggle",
+    "default": "disabled",
+    "on": [
+     "windows"
+    ],
+    "desc": "Stops it from moving to your real screens.",
+    "rare": true
+   },
+   {
+    "key": "minimum_fps_target",
+    "label": "Fewest frames per second",
+    "more": "The lowest effective FPS a stream can reach. Set 0 for automatic.",
+    "kind": "number",
+    "default": "0",
+    "min": 0.0,
+    "max": 1000.0,
+    "whole": true,
+    "desc": "0 chooses automatically.",
+    "rare": true
+   },
+   {
+    "key": "audio_sink",
+    "label": "Which sound device to listen to",
+    "more": "The audio device to be used when audio output is allowed on host by the client. If unset, the device is chosen automatically. You can get the Device ID using the following command:",
+    "kind": "text",
+    "default": "",
+    "desc": "Its name. Leave empty for the one Windows uses.",
+    "rare": true
+   },
+   {
+    "key": "virtual_sink",
+    "label": "Sound device while this PC is silent",
+    "more": "The audio device to be used when audio output isn't allowed on host by the client. If unset, the device is chosen automatically. We strongly recommend leaving this field blank to use automatic device selection!",
+    "kind": "text",
+    "default": "",
+    "on": [
+     "windows"
+    ],
+    "desc": "Its name. Best left empty.",
+    "rare": true
+   },
+   {
+    "key": "install_steam_audio_drivers",
+    "label": "Use the sound driver from Steam",
+    "more": "If Steam is installed, this will automatically install the Steam Streaming Speakers driver to support 5.1/7.1 surround sound and muting host audio.",
+    "kind": "toggle",
+    "default": "enabled",
+    "on": [
+     "windows"
+    ],
+    "desc": "Needed for surround sound and for keeping this PC silent.",
+    "rare": true
+   },
+   {
+    "key": "keep_sink_default",
+    "label": "Hold on to that sound device",
+    "kind": "toggle",
+    "default": "enabled",
+    "on": [
+     "windows"
+    ],
+    "desc": "Stops other programs from changing it while this PC is silent.",
+    "rare": true
+   },
+   {
+    "key": "auto_capture_sink",
+    "label": "Follow the sound device you choose",
+    "more": "Auto capture current sink after default audio sink changed.",
+    "kind": "toggle",
+    "default": "enabled",
+    "on": [
+     "windows"
+    ],
+    "desc": "Keeps the sound going when you switch to another one in Windows.",
+    "rare": true
+   }
+  ]
+ },
+ {
+  "id": "network",
+  "tab": "Network",
+  "name": "Network",
+  "items": [
+   {
+    "key": "upnp",
+    "label": "Connect from outside your home",
+    "more": "Automatically configure port forwarding for streaming over the Internet",
+    "kind": "toggle",
+    "default": "disabled",
+    "desc": "Asks your router to open the needed ports (UPnP)."
+   },
+   {
+    "key": "origin_web_ui_allowed",
+    "label": "Who can open these settings",
+    "more": "The origin of the remote endpoint address that is not denied access to Web UI",
+    "kind": "choice",
+    "default": "lan",
+    "choices": [
+     {
+      "value": "pc",
+      "label": "Only this PC"
+     },
+     {
+      "value": "lan",
+      "label": "My home network"
+     },
+     {
+      "value": "wan",
+      "label": "Anyone"
+     }
+    ],
+    "desc": "For this app and for the web page."
+   },
+   {
+    "key": "lan_encryption_mode",
+    "label": "Encrypt the stream at home",
+    "more": "This determines when encryption will be used when streaming over your local network. Encryption can reduce streaming performance, particularly on less powerful hosts and clients.",
+    "kind": "choice",
+    "default": "0",
+    "choices": [
+     {
+      "value": "0",
+      "label": "Off"
+     },
+     {
+      "value": "1",
+      "label": "When possible"
+     },
+     {
+      "value": "2",
+      "label": "Always"
+     }
+    ],
+    "desc": "Safer, but a little slower."
+   },
+   {
+    "key": "wan_encryption_mode",
+    "label": "Encrypt the stream from outside",
+    "more": "This determines when encryption will be used when streaming over the Internet. Encryption can reduce streaming performance, particularly on less powerful hosts and clients.",
+    "kind": "choice",
+    "default": "1",
+    "choices": [
+     {
+      "value": "0",
+      "label": "Off"
+     },
+     {
+      "value": "1",
+      "label": "When possible"
+     },
+     {
+      "value": "2",
+      "label": "Always"
+     }
+    ],
+    "desc": "Safer, but a little slower."
+   },
+   {
+    "key": "port",
+    "label": "Port",
+    "kind": "number",
+    "default": "47989",
+    "min": 1029.0,
+    "max": 65514.0,
+    "whole": true,
+    "desc": "Change it only if another program uses it. The ports next to it are used too.",
+    "rare": true
+   },
+   {
+    "key": "address_family",
+    "label": "Address type",
+    "kind": "choice",
+    "default": "ipv4",
+    "choices": [
+     {
+      "value": "ipv4",
+      "label": "IPv4"
+     },
+     {
+      "value": "both",
+      "label": "IPv4 and IPv6"
+     }
+    ],
+    "desc": "IPv4 is right for almost everyone.",
+    "rare": true
+   },
+   {
+    "key": "external_ip",
+    "label": "Address from outside",
+    "more": "If no external IP address is given, rzgs will automatically detect external IP",
+    "kind": "text",
+    "default": "",
+    "hint": "123.456.789.12",
+    "desc": "Leave empty to find it automatically.",
+    "rare": true
+   },
+   {
+    "key": "ping_timeout",
+    "label": "End the stream after no answer for",
+    "more": "How long to wait in milliseconds for data from moonlight before shutting down the stream",
+    "kind": "number",
+    "default": "10000",
+    "whole": true,
+    "desc": "In milliseconds. 10000 is ten seconds.",
+    "rare": true
+   }
+  ]
+ },
+ {
+  "id": "nv",
+  "tab": "Picture quality",
+  "name": "NVIDIA graphics card",
+  "items": [
+   {
+    "key": "nvenc_preset",
+    "label": "Picture quality",
+    "more": "Higher numbers improve compression (quality at given bitrate) at the cost of increased encoding latency. Recommended to change only when limited by network or decoder, otherwise similar effect can be accomplished by increasing bitrate.",
+    "kind": "choice",
+    "default": "1",
+    "choices": [
+     {
+      "value": "1",
+      "label": "1, fastest"
+     },
+     {
+      "value": "2",
+      "label": "2"
+     },
+     {
+      "value": "3",
+      "label": "3"
+     },
+     {
+      "value": "4",
+      "label": "4"
+     },
+     {
+      "value": "5",
+      "label": "5"
+     },
+     {
+      "value": "6",
+      "label": "6"
+     },
+     {
+      "value": "7",
+      "label": "7, best picture"
+     }
+    ],
+    "desc": "Higher looks better but reacts a little slower."
+   },
+   {
+    "key": "nvenc_twopass",
+    "label": "Look at each frame twice",
+    "more": "Adds preliminary encoding pass. This allows to detect more motion vectors, better distribute bitrate across the frame and more strictly adhere to bitrate limits. Disabling it is not recommended since this can lead to occasional bitrate overshoot and subsequent packet loss.",
+    "kind": "choice",
+    "default": "quarter_res",
+    "choices": [
+     {
+      "value": "disabled",
+      "label": "No"
+     },
+     {
+      "value": "quarter_res",
+      "label": "Yes, quickly"
+     },
+     {
+      "value": "full_res",
+      "label": "Yes, fully"
+     }
+    ],
+    "desc": "A better picture for a little more work."
+   },
+   {
+    "key": "nvenc_spatial_aq",
+    "label": "Better sky and walls",
+    "more": "Assign higher QP values to flat regions of the video. Recommended to enable when streaming at lower bitrates.",
+    "kind": "toggle",
+    "default": "disabled",
+    "desc": "Improves plain areas when the connection is slow.",
+    "rare": true
+   },
+   {
+    "key": "nvenc_vbv_increase",
+    "label": "Extra data for busy moments",
+    "more": "By default rzgs uses single-frame VBV/HRD, which means any encoded video frame size is not expected to exceed requested bitrate divided by requested frame rate. Relaxing this restriction can be beneficial and act as low-latency variable bitrate, but may also lead to packet loss if the network doesn't have buffer headroom to handle bitrate spikes. Maximum accepted value is 400, which corresponds to 5x increased encoded video frame upper size limit.",
+    "kind": "number",
+    "default": "0",
+    "min": 0.0,
+    "max": 400.0,
+    "whole": true,
+    "desc": "In percent. Too much can cause short hiccups.",
+    "rare": true
+   },
+   {
+    "key": "nvenc_latency_over_power",
+    "label": "Full speed while streaming",
+    "more": "rzgs requests maximum GPU clock speed while streaming to reduce encoding latency. Disabling it is not recommended since this can lead to significantly increased encoding latency.",
+    "kind": "toggle",
+    "default": "enabled",
+    "on": [
+     "windows"
+    ],
+    "desc": "Reacts faster but uses more power.",
+    "rare": true
+   },
+   {
+    "key": "nvenc_realtime_hags",
+    "label": "Streaming goes before games",
+    "more": "Currently NVIDIA drivers may freeze in encoder when HAGS is enabled, realtime priority is used and VRAM utilization is close to maximum. Disabling this option lowers the priority to high, sidestepping the freeze at the cost of reduced capture performance when the GPU is heavily loaded.",
+    "kind": "toggle",
+    "default": "enabled",
+    "on": [
+     "windows"
+    ],
+    "desc": "Turn off if the stream freezes.",
+    "rare": true
+   },
+   {
+    "key": "nvenc_opengl_vulkan_on_dxgi",
+    "label": "Full speed for OpenGL and Vulkan games",
+    "more": "rzgs can't capture fullscreen OpenGL and Vulkan programs at full frame rate unless they present on top of DXGI. This is system-wide setting that is reverted on rzgs program exit.",
+    "kind": "toggle",
+    "default": "enabled",
+    "on": [
+     "windows"
+    ],
+    "desc": "Changes a driver setting while rzgs runs.",
+    "rare": true
+   },
+   {
+    "key": "nvenc_h264_cavlc",
+    "label": "Simpler H.264",
+    "more": "Simpler form of entropy coding. CAVLC needs around 10% more bitrate for same quality. Only relevant for really old decoding devices.",
+    "kind": "toggle",
+    "default": "disabled",
+    "desc": "Only for very old devices.",
+    "rare": true
+   },
+   {
+    "key": "nvenc_intra_refresh",
+    "label": "Refresh the picture bit by bit",
+    "more": "Enable Intra Refresh for some clients to render correctly continuously (e.g. Xbox Client)",
+    "kind": "toggle",
+    "default": "disabled",
+    "desc": "Fixes the picture on some devices, such as the Xbox app.",
+    "rare": true
+   }
+  ],
+  "on": [
+   "windows",
+   "linux"
+  ]
+ },
+ {
+  "id": "amd",
+  "tab": "Picture quality",
+  "name": "AMD graphics card",
+  "items": [
+   {
+    "key": "amd_quality",
+    "label": "Picture quality",
+    "more": "This controls the balance between encoding speed and quality.",
+    "kind": "choice",
+    "default": "balanced",
+    "choices": [
+     {
+      "value": "speed",
+      "label": "Prefer speed"
+     },
+     {
+      "value": "balanced",
+      "label": "Balanced"
+     },
+     {
+      "value": "quality",
+      "label": "Prefer quality"
+     }
+    ],
+    "desc": "Better looks or faster reactions."
+   },
+   {
+    "key": "amd_usage",
+    "label": "Made for",
+    "more": "This sets the base encoding profile. All options presented below will override a subset of the usage profile, but there are additional hidden settings applied that cannot be configured elsewhere.",
+    "kind": "choice",
+    "default": "ultralowlatency",
+    "choices": [
+     {
+      "value": "transcoding",
+      "label": "Transcoding"
+     },
+     {
+      "value": "webcam",
+      "label": "Webcam"
+     },
+     {
+      "value": "lowlatency_high_quality",
+      "label": "Low delay, high quality"
+     },
+     {
+      "value": "lowlatency",
+      "label": "Low delay"
+     },
+     {
+      "value": "ultralowlatency",
+      "label": "Lowest delay"
+     }
+    ],
+    "desc": "The starting point for the options below.",
+    "rare": true
+   },
+   {
+    "key": "amd_rc",
+    "label": "How to share out the data",
+    "more": "This controls the rate control method to ensure we are not exceeding the client bitrate target. 'cqp' is not suitable for bitrate targeting, and other options besides 'vbr_latency' depend on HRD Enforcement to help constrain bitrate overflows.",
+    "kind": "choice",
+    "default": "vbr_latency",
+    "choices": [
+     {
+      "value": "cbr",
+      "label": "Steady"
+     },
+     {
+      "value": "cqp",
+      "label": "Fixed quality"
+     },
+     {
+      "value": "vbr_latency",
+      "label": "Flexible, low delay"
+     },
+     {
+      "value": "vbr_peak",
+      "label": "Flexible, capped"
+     }
+    ],
+    "desc": "Steady is the safest for a slow connection.",
+    "rare": true
+   },
+   {
+    "key": "amd_enforce_hrd",
+    "label": "Never go over the data limit",
+    "more": "Increases the constraints on rate control to meet HRD model requirements. This greatly reduces bitrate overflows, but may cause encoding artifacts or reduced quality on certain cards.",
+    "kind": "toggle",
+    "default": "disabled",
+    "desc": "Helps slow connections, but can look worse on some cards.",
+    "rare": true
+   },
+   {
+    "key": "amd_preanalysis",
+    "label": "Look ahead",
+    "more": "This enables rate-control preanalysis, which may increase quality at the expense of increased encoding latency.",
+    "kind": "toggle",
+    "default": "disabled",
+    "desc": "Can look better but reacts a little slower.",
+    "rare": true
+   },
+   {
+    "key": "amd_vbaq",
+    "label": "Better plain areas",
+    "more": "The human visual system is typically less sensitive to artifacts in highly textured areas. In VBAQ mode, pixel variance is used to indicate the complexity of spatial textures, allowing the encoder to allocate more bits to smoother areas. Enabling this feature leads to improvements in subjective visual quality with some content.",
+    "kind": "toggle",
+    "default": "enabled",
+    "desc": "Gives sky and walls more of the data.",
+    "rare": true
+   },
+   {
+    "key": "amd_coder",
+    "label": "H.264 type",
+    "more": "Allows you to select the entropy encoding to prioritize quality or encoding speed. H.264 only.",
+    "kind": "choice",
+    "default": "auto",
+    "choices": [
+     {
+      "value": "auto",
+      "label": "Automatic"
+     },
+     {
+      "value": "cabac",
+      "label": "CABAC, better quality"
+     },
+     {
+      "value": "cavlc",
+      "label": "CAVLC, easier to decode"
+     }
+    ],
+    "desc": "Automatic is right for almost everyone.",
+    "rare": true
+   }
+  ],
+  "on": [
+   "windows"
+  ]
+ },
+ {
+  "id": "qsv",
+  "tab": "Picture quality",
+  "name": "Intel graphics",
+  "items": [
+   {
+    "key": "qsv_preset",
+    "label": "Picture quality",
+    "kind": "choice",
+    "default": "medium",
+    "choices": [
+     {
+      "value": "veryfast",
+      "label": "Fastest"
+     },
+     {
+      "value": "faster",
+      "label": "Faster"
+     },
+     {
+      "value": "fast",
+      "label": "Fast"
+     },
+     {
+      "value": "medium",
+      "label": "Medium"
+     },
+     {
+      "value": "slow",
+      "label": "Slow"
+     },
+     {
+      "value": "slower",
+      "label": "Slower"
+     },
+     {
+      "value": "slowest",
+      "label": "Slowest"
+     }
+    ],
+    "desc": "Slower looks better."
+   },
+   {
+    "key": "qsv_coder",
+    "label": "H.264 type",
+    "kind": "choice",
+    "default": "auto",
+    "choices": [
+     {
+      "value": "auto",
+      "label": "Automatic"
+     },
+     {
+      "value": "cabac",
+      "label": "CABAC, better quality"
+     },
+     {
+      "value": "cavlc",
+      "label": "CAVLC, easier to decode"
+     }
+    ],
+    "desc": "Automatic is right for almost everyone.",
+    "rare": true
+   },
+   {
+    "key": "qsv_slow_hevc",
+    "label": "HEVC on older Intel graphics",
+    "more": "This can enable HEVC encoding on older Intel GPUs, at the cost of higher GPU usage and worse performance.",
+    "kind": "toggle",
+    "default": "disabled",
+    "desc": "Works, but uses more of the graphics chip.",
+    "rare": true
+   }
+  ],
+  "on": [
+   "windows",
+   "linux"
+  ]
+ },
+ {
+  "id": "vaapi",
+  "tab": "Picture quality",
+  "name": "Linux graphics (VA-API)",
+  "items": [
+   {
+    "key": "vaapi_strict_rc_buffer",
+    "label": "Never go over the data limit",
+    "kind": "toggle",
+    "default": "disabled",
+    "desc": "Helps slow connections, but fast movement can look worse.",
+    "rare": true
+   }
+  ],
+  "on": [
+   "linux"
+  ]
+ },
+ {
+  "id": "vt",
+  "tab": "Picture quality",
+  "name": "Mac graphics",
+  "items": [
+   {
+    "key": "vt_software",
+    "label": "Use the processor instead",
+    "kind": "choice",
+    "default": "auto",
+    "choices": [
+     {
+      "value": "auto",
+      "label": "Automatic"
+     },
+     {
+      "value": "disabled",
+      "label": "Never"
+     },
+     {
+      "value": "allowed",
+      "label": "If needed"
+     },
+     {
+      "value": "forced",
+      "label": "Always"
+     }
+    ],
+    "desc": "When the graphics chip cannot do it."
+   },
+   {
+    "key": "vt_realtime",
+    "label": "Fast reactions first",
+    "kind": "toggle",
+    "default": "enabled",
+    "desc": "Turn off for a better picture.",
+    "rare": true
+   },
+   {
+    "key": "vt_coder",
+    "label": "H.264 type",
+    "kind": "choice",
+    "default": "auto",
+    "choices": [
+     {
+      "value": "auto",
+      "label": "Automatic"
+     },
+     {
+      "value": "cabac",
+      "label": "CABAC, better quality"
+     },
+     {
+      "value": "cavlc",
+      "label": "CAVLC, easier to decode"
+     }
+    ],
+    "desc": "Automatic is right for almost everyone.",
+    "rare": true
+   }
+  ],
+  "on": [
+   "macos"
+  ]
+ },
+ {
+  "id": "sw",
+  "tab": "Picture quality",
+  "name": "No graphics card",
+  "items": [
+   {
+    "key": "sw_preset",
+    "label": "Picture quality",
+    "more": "Optimize the trade-off between encoding speed (encoded frames per second) and compression efficiency (quality per bit in the bitstream). Defaults to superfast.",
+    "kind": "choice",
+    "default": "superfast",
+    "choices": [
+     {
+      "value": "ultrafast",
+      "label": "Fastest"
+     },
+     {
+      "value": "superfast",
+      "label": "Extra fast"
+     },
+     {
+      "value": "veryfast",
+      "label": "Very fast"
+     },
+     {
+      "value": "faster",
+      "label": "Faster"
+     },
+     {
+      "value": "fast",
+      "label": "Fast"
+     },
+     {
+      "value": "medium",
+      "label": "Medium"
+     },
+     {
+      "value": "slow",
+      "label": "Slow"
+     },
+     {
+      "value": "slower",
+      "label": "Slower"
+     },
+     {
+      "value": "veryslow",
+      "label": "Slowest"
+     }
+    ],
+    "desc": "Slower looks better but works the processor harder."
+   },
+   {
+    "key": "sw_tune",
+    "label": "Made for",
+    "more": "Tuning options, which are applied after the preset. Defaults to zerolatency.",
+    "kind": "choice",
+    "default": "zerolatency",
+    "choices": [
+     {
+      "value": "film",
+      "label": "Film"
+     },
+     {
+      "value": "animation",
+      "label": "Cartoons"
+     },
+     {
+      "value": "grain",
+      "label": "Old film grain"
+     },
+     {
+      "value": "stillimage",
+      "label": "Still pictures"
+     },
+     {
+      "value": "fastdecode",
+      "label": "Easy decoding"
+     },
+     {
+      "value": "zerolatency",
+      "label": "Low delay"
+     }
+    ],
+    "desc": "Low delay is right for streaming.",
+    "rare": true
+   }
+  ]
+ },
+ {
+  "id": "advanced",
+  "tab": "Expert",
+  "name": "Expert",
+  "items": [
+   {
+    "key": "hevc_mode",
+    "label": "HEVC video",
+    "more": "Allows the client to request HEVC Main or HEVC Main10 video streams. HEVC is more CPU-intensive to encode, so enabling this may reduce performance when using software encoding.",
+    "kind": "choice",
+    "default": "0",
+    "choices": [
+     {
+      "value": "0",
+      "label": "Automatic"
+     },
+     {
+      "value": "1",
+      "label": "Off"
+     },
+     {
+      "value": "2",
+      "label": "On"
+     },
+     {
+      "value": "3",
+      "label": "On, with HDR"
+     }
+    ],
+    "desc": "A sharper picture for the same data. Most newer devices can show it."
+   },
+   {
+    "key": "av1_mode",
+    "label": "AV1 video",
+    "more": "Allows the client to request AV1 Main 8-bit or 10-bit video streams. AV1 is more CPU-intensive to encode, so enabling this may reduce performance when using software encoding.",
+    "kind": "choice",
+    "default": "0",
+    "choices": [
+     {
+      "value": "0",
+      "label": "Automatic"
+     },
+     {
+      "value": "1",
+      "label": "Off"
+     },
+     {
+      "value": "2",
+      "label": "On"
+     },
+     {
+      "value": "3",
+      "label": "On, with HDR"
+     }
+    ],
+    "desc": "Sharper still, for the newest devices and graphics cards."
+   },
+   {
+    "key": "encoder",
+    "label": "What makes the video",
+    "more": "Force a specific encoder, otherwise rzgs will select the best available option. Note: If you specify a hardware encoder on Windows, it must match the GPU where the display is connected.",
+    "kind": "choice",
+    "default": "",
+    "choices": [
+     {
+      "value": "",
+      "label": "Automatic"
+     },
+     {
+      "value": "nvenc",
+      "label": "NVIDIA graphics card",
+      "on": [
+       "windows",
+       "linux"
+      ]
+     },
+     {
+      "value": "quicksync",
+      "label": "Intel graphics",
+      "on": [
+       "windows"
+      ]
+     },
+     {
+      "value": "amdvce",
+      "label": "AMD graphics card",
+      "on": [
+       "windows"
+      ]
+     },
+     {
+      "value": "vaapi",
+      "label": "VA-API",
+      "on": [
+       "linux"
+      ]
+     },
+     {
+      "value": "videotoolbox",
+      "label": "Mac graphics",
+      "on": [
+       "macos"
+      ]
+     },
+     {
+      "value": "software",
+      "label": "The processor"
+     }
+    ],
+    "desc": "Automatic picks the best one in this PC."
+   },
+   {
+    "key": "capture",
+    "label": "How the screen is read",
+    "kind": "choice",
+    "default": "",
+    "choices": [
+     {
+      "value": "",
+      "label": "Automatic"
+     },
+     {
+      "value": "nvfbc",
+      "label": "NvFBC",
+      "on": [
+       "linux"
+      ]
+     },
+     {
+      "value": "wlr",
+      "label": "Wlroots",
+      "on": [
+       "linux"
+      ]
+     },
+     {
+      "value": "kms",
+      "label": "KMS",
+      "on": [
+       "linux"
+      ]
+     },
+     {
+      "value": "x11",
+      "label": "X11",
+      "on": [
+       "linux"
+      ]
+     },
+     {
+      "value": "ddx",
+      "label": "Desktop Duplication",
+      "on": [
+       "windows"
+      ]
+     },
+     {
+      "value": "wgc",
+      "label": "Windows Graphics Capture",
+      "on": [
+       "windows"
+      ]
+     }
+    ],
+    "on": [
+     "windows",
+     "linux"
+    ],
+    "desc": "Try another one if the stream stays black."
+   },
+   {
+    "key": "fec_percentage",
+    "label": "Repair a bad connection",
+    "more": "Percentage of error correcting packets per data packet in each video frame. Higher values can correct for more network packet loss, but at the cost of increasing bandwidth usage.",
+    "kind": "number",
+    "default": "20",
+    "whole": true,
+    "desc": "Percent of extra data to fix gaps in the picture.",
+    "rare": true
+   },
+   {
+    "key": "limit_framerate",
+    "label": "Match the speed of your device",
+    "more": "Limit the framerate being captured to client requested framerate. May not run at full framerate if vsync is enabled and display refreshrate does not match requested framerate. Could cause lag on some clients if disabled.",
+    "kind": "toggle",
+    "default": "enabled",
+    "desc": "Never makes more frames than the device asks for.",
+    "rare": true
+   },
+   {
+    "key": "qp",
+    "label": "Fixed picture quality",
+    "more": "Some devices may not support Constant Bit Rate. For those devices, QP is used instead. Higher value means more compression, but less quality.",
+    "kind": "number",
+    "default": "28",
+    "whole": true,
+    "desc": "Only when the data cannot be limited. Lower looks better.",
+    "rare": true
+   },
+   {
+    "key": "min_threads",
+    "label": "Processor cores to use",
+    "more": "Increasing the value slightly reduces encoding efficiency, but the tradeoff is usually worth it to gain the use of more CPU cores for encoding. The ideal value is the lowest value that can reliably encode at your desired streaming settings on your hardware.",
+    "kind": "number",
+    "default": "2",
+    "min": 1.0,
+    "whole": true,
+    "desc": "Only when there is no graphics card for the video.",
+    "rare": true
+   },
+   {
+    "key": "ignore_encoder_probe_failure",
+    "label": "Start even if video does not work",
+    "kind": "toggle",
+    "default": "disabled",
+    "desc": "Only for finding a problem.",
+    "rare": true
+   },
+   {
+    "key": "legacy_ordering",
+    "label": "Keep the app order on older devices",
+    "more": "Enable ordering support workaround for legacy clients. Can cause issues with clients or scripts that can't handle UTF8 correctly. Artemis clients support this by default.",
+    "kind": "toggle",
+    "default": "disabled",
+    "desc": "Can make app names look odd on some.",
+    "rare": true
+   },
+   {
+    "key": "envvar_compatibility_mode",
+    "label": "Old names in commands",
+    "more": "Enable compatibility mode for environment variables. This will modify the behavior of certain environment variables to be more compatible with older tools.",
+    "kind": "toggle",
+    "default": "disabled",
+    "desc": "For scripts made for older versions.",
+    "rare": true
+   }
+  ]
+ },
+ {
+  "id": "files",
+  "tab": "Expert",
+  "name": "Where files are kept",
+  "items": [
+   {
+    "key": "file_apps",
+    "label": "List of apps",
+    "kind": "text",
+    "default": "",
+    "hint": "apps.json",
+    "rare": true
+   },
+   {
+    "key": "file_state",
+    "label": "Paired devices",
+    "kind": "text",
+    "default": "",
+    "hint": "sunshine_state.json",
+    "rare": true
+   },
+   {
+    "key": "credentials_file",
+    "label": "Login",
+    "kind": "text",
+    "default": "",
+    "hint": "sunshine_state.json",
+    "desc": "Leave empty to keep it with the paired devices.",
+    "rare": true
+   },
+   {
+    "key": "log_path",
+    "label": "Log",
+    "kind": "text",
+    "default": "",
+    "hint": "sunshine.log",
+    "rare": true
+   },
+   {
+    "key": "pkey",
+    "label": "Private key",
+    "kind": "text",
+    "default": "",
+    "hint": "/dir/pkey.pem",
+    "desc": "Changing it means pairing every device again.",
+    "rare": true
+   },
+   {
+    "key": "cert",
+    "label": "Certificate",
+    "kind": "text",
+    "default": "",
+    "hint": "/dir/cert.pem",
+    "desc": "Changing it means pairing every device again.",
+    "rare": true
+   }
+  ]
+ }
+]
