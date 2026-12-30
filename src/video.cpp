@@ -5,6 +5,7 @@
 // standard includes
 #include <atomic>
 #include <bitset>
+#include <cmath>
 #include <list>
 #include <thread>
 
@@ -826,11 +827,7 @@ namespace video {
       },
       {
         // SDR-specific options
-        {"profile"s, [](const config_t &cfg) {
-           if (cfg.profile == 66) return "baseline"s;
-           if (cfg.profile == 77) return "main"s;
-           return "high"s;
-         }},
+        {"profile"s, "high"s},
       },
       {},  // HDR-specific options
       {},  // YUV444 SDR-specific options
@@ -1901,7 +1898,13 @@ namespace video {
       return make_avcodec_encode_session(disp, encoder, config, width, height, std::move(avcodec_encode_device));
     } else if (dynamic_cast<platf::nvenc_encode_device_t *>(encode_device.get())) {
       auto nvenc_encode_device = boost::dynamic_pointer_cast<platf::nvenc_encode_device_t>(std::move(encode_device));
-      return make_nvenc_encode_session(config, std::move(nvenc_encode_device));
+      auto nvenc_config = config;
+      const int64_t display_mfps = (int64_t) disp->refresh_rate * 1000;
+      if (display_mfps > 0 && config.encodingFramerate >= 1000 && display_mfps < config.encodingFramerate) {
+        nvenc_config.framerate = std::max<int>(1, std::lround((double) config.framerate * display_mfps / config.encodingFramerate));
+        BOOST_LOG(info) << "Display refreshes at "sv << disp->refresh_rate << "Hz, budgeting bitrate for "sv << nvenc_config.framerate << "fps instead of "sv << config.framerate << "fps"sv;
+      }
+      return make_nvenc_encode_session(nvenc_config, std::move(nvenc_encode_device));
     }
 
     return nullptr;
@@ -1953,6 +1956,7 @@ namespace video {
     auto packets = mail::man->queue<packet_t>(mail::video_packets);
     auto idr_events = mail->event<bool>(mail::idr);
     auto invalidate_ref_frames_events = mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames);
+    auto background = mail->event<bool>(mail::background);
 
     {
       // Load a dummy image into the AVFrame to ensure we have something to encode
@@ -1996,6 +2000,30 @@ namespace video {
       // the blank dummy frame just to let Moonlight know that we're alive.
       if (shutdown_event->peek() || !images->running() || (reinit_event.peek() && frame_nr > 1)) {
         break;
+      }
+
+      if (background->peek() && frame_nr > 1 && !idr_events->peek()) {
+        std::shared_ptr<platf::img_t> latest;
+        auto until = std::chrono::steady_clock::now() + 1s;
+        while (std::chrono::steady_clock::now() < until && background->peek() && !idr_events->peek() &&
+               !shutdown_event->peek() && images->running() && !reinit_event.peek()) {
+          if (auto img = images->pop(50ms)) {
+            latest = std::move(img);
+          }
+        }
+        if (latest && session->convert(*latest)) {
+          BOOST_LOG(error) << "Could not convert image"sv;
+          break;
+        }
+        if (background->peek() && !idr_events->peek() && !shutdown_event->peek() && images->running() && !reinit_event.peek()) {
+          if (encode(frame_nr++, *session, packets, channel_data, std::nullopt)) {
+            BOOST_LOG(error) << "Could not encode video packet"sv;
+            break;
+          }
+          session->request_normal_frame();
+        }
+        encode_frame_timestamp = {};
+        continue;
       }
 
       bool requested_idr_frame = false;
@@ -2714,7 +2742,29 @@ namespace video {
     return true;
   }
 
+  static std::mutex known_codecs_mutex;
+  static codec_support_t known_codecs {};
+  static std::atomic<bool> probe_wanted {false};
+
+  codec_support_t codec_support() {
+    std::lock_guard lock {known_codecs_mutex};
+    return known_codecs;
+  }
+
+  void request_probe() {
+    probe_wanted = true;
+  }
+
+  bool probe_requested() {
+    return probe_wanted;
+  }
+
   int probe_encoders() {
+    auto publish = util::fail_guard([]() {
+      std::lock_guard lock {known_codecs_mutex};
+      known_codecs = {active_hevc_mode, active_av1_mode, last_encoder_probe_supported_yuv444_for_codec};
+    });
+
     if (!allow_encoder_probing()) {
       // Error already logged
       return -1;
@@ -2723,12 +2773,40 @@ namespace video {
     auto encoder_list = encoders;
 
     // If we already have a good encoder, check to see if another probe is required
-    if (chosen_encoder && !(chosen_encoder->flags & ALWAYS_REPROBE) && !platf::needs_encoder_reenumeration()) {
+    const bool usable = chosen_encoder && !(chosen_encoder->flags & ALWAYS_REPROBE);
+    const bool needs_reenumeration = usable && platf::needs_encoder_reenumeration();
+    if (usable && !needs_reenumeration && !probe_wanted) {
       return 0;
     }
 
     // Restart encoder selection
     auto previous_encoder = chosen_encoder;
+
+    std::vector<std::array<decltype(encoder_t::h264.capabilities), 3>> previous_capabilities;
+    for (const auto *encoder : encoders) {
+      previous_capabilities.push_back({encoder->h264.capabilities, encoder->hevc.capabilities, encoder->av1.capabilities});
+    }
+    auto keep_previous = util::fail_guard([&, was_wanted = probe_wanted.exchange(false), hevc_mode = active_hevc_mode, av1_mode = active_av1_mode, ref_frames = last_encoder_probe_supported_ref_frames_invalidation]() {
+      if (!was_wanted) {
+        return;
+      }
+
+      probe_wanted = true;
+      if (!previous_encoder || needs_reenumeration) {
+        return;
+      }
+
+      for (std::size_t x = 0; x < encoders.size(); ++x) {
+        encoders[x]->h264.capabilities = previous_capabilities[x][0];
+        encoders[x]->hevc.capabilities = previous_capabilities[x][1];
+        encoders[x]->av1.capabilities = previous_capabilities[x][2];
+      }
+      chosen_encoder = previous_encoder;
+      active_hevc_mode = hevc_mode;
+      active_av1_mode = av1_mode;
+      last_encoder_probe_supported_ref_frames_invalidation = ref_frames;
+    });
+
     chosen_encoder = nullptr;
     active_hevc_mode = config::video.hevc_mode;
     active_av1_mode = config::video.av1_mode;
@@ -2901,6 +2979,7 @@ namespace video {
       active_av1_mode = encoder.av1[encoder_t::PASSED] ? (encoder.av1[encoder_t::DYNAMIC_RANGE] ? 3 : 2) : 1;
     }
 
+    keep_previous.disable();
     return 0;
   }
 

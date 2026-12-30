@@ -27,6 +27,8 @@ namespace VDISPLAY {
 	LONG changeDisplaySettings2(const wchar_t* deviceName, int width, int height, int refresh_rate, bool bApplyIsolated=false);	
 	std::wstring getPrimaryDisplay();
 	bool setPrimaryDisplay(const wchar_t* primaryDeviceName);
+	bool isDisplayActive(const wchar_t* deviceName);
+	bool makeOnlyDisplay(const wchar_t* deviceName);
 	bool getDisplayHDRByName(const wchar_t* displayName);
 	bool setDisplayHDRByName(const wchar_t* displayName, bool enableAdvancedColor);
 

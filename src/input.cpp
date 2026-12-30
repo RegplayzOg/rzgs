@@ -12,7 +12,9 @@ extern "C" {
 #include <bitset>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <list>
+#include <span>
 #include <thread>
 #include <unordered_map>
 
@@ -110,6 +112,7 @@ namespace input {
 
   static task_pool_util::TaskPool::task_id_t key_press_repeat_id {};
   static std::unordered_map<key_press_id_t, bool> key_press {};
+  static std::unordered_map<key_press_id_t, short> key_sent {};
   static std::array<std::uint8_t, 5> mouse_press {};
 
   static platf::input_t platf_input;
@@ -193,6 +196,9 @@ namespace input {
 
     int32_t accumulated_vscroll_delta;
     int32_t accumulated_hscroll_delta;
+
+    bool touching = false;
+    bool drawing = false;
   };
 
   /**
@@ -617,8 +623,9 @@ namespace input {
   }
 
   short map_keycode(short keycode) {
-    auto it = config::input.keybindings.find(keycode);
-    if (it != std::end(config::input.keybindings)) {
+    const auto keybindings = config::input.keybindings.load();
+    auto it = keybindings->find(keycode);
+    if (it != std::end(*keybindings)) {
       return it->second;
     }
 
@@ -678,6 +685,15 @@ namespace input {
   }
 
   void send_key_and_modifiers(uint16_t key_code, bool release, uint8_t flags, uint8_t synthetic_modifiers) {
+    const auto id = make_kpid(key_code, flags);
+    const auto sent = key_sent.find(id);
+    const short mapped = sent != std::end(key_sent) ? sent->second : map_keycode(key_code);
+    if (release) {
+      key_sent.erase(id);
+    } else {
+      key_sent[id] = mapped;
+    }
+
     if (!release) {
       // Press any synthetic modifiers required for this key
       if (synthetic_modifiers & MODIFIER_SHIFT) {
@@ -691,7 +707,7 @@ namespace input {
       }
     }
 
-    platf::keyboard_update(platf_input, map_keycode(key_code), release, flags);
+    platf::keyboard_update(platf_input, mapped, release, flags);
 
     if (!release) {
       // Raise any synthetic modifier keys we pressed
@@ -716,11 +732,12 @@ namespace input {
 
     send_key_and_modifiers(key_code, false, flags, synthetic_modifiers);
 
-    key_press_repeat_id = task_pool.pushDelayed(repeat_key, config::input.key_repeat_period, key_code, flags, synthetic_modifiers).task_id;
+    key_press_repeat_id = task_pool.pushDelayed(repeat_key, config::input.key_repeat_period.load(), key_code, flags, synthetic_modifiers).task_id;
   }
 
   void passthrough(std::shared_ptr<input_t> &input, PNV_KEYBOARD_PACKET packet) {
     if (!config::input.keyboard) {
+      input->shortcutFlags = 0;
       return;
     }
 
@@ -755,8 +772,8 @@ namespace input {
           task_pool.cancel(key_press_repeat_id);
         }
 
-        if (config::input.key_repeat_delay.count() > 0) {
-          key_press_repeat_id = task_pool.pushDelayed(repeat_key, config::input.key_repeat_delay, keyCode, packet->flags, synthetic_modifiers).task_id;
+        if (const auto delay = config::input.key_repeat_delay.load(); delay.count() > 0) {
+          key_press_repeat_id = task_pool.pushDelayed(repeat_key, delay, keyCode, packet->flags, synthetic_modifiers).task_id;
         }
       } else {
         // Already released
@@ -769,9 +786,12 @@ namespace input {
 
     pressed = !release;
 
+    const auto sent = key_sent.find(make_kpid(keyCode, packet->flags));
+    const short mapped = release && sent != std::end(key_sent) ? sent->second : map_keycode(keyCode);
+
     send_key_and_modifiers(keyCode, release, packet->flags, synthetic_modifiers);
 
-    update_shortcutFlags(&input->shortcutFlags, map_keycode(keyCode), release);
+    update_shortcutFlags(&input->shortcutFlags, mapped, release);
   }
 
   /**
@@ -876,8 +896,14 @@ namespace input {
    */
   void passthrough(std::shared_ptr<input_t> &input, PSS_TOUCH_PACKET packet) {
     if (!config::input.mouse) {
+      if (std::exchange(input->touching, false)) {
+        platf::touch_input_t cancel {};
+        cancel.eventType = LI_TOUCH_EVENT_CANCEL_ALL;
+        platf::touch_update(input->client_context.get(), {}, cancel);
+      }
       return;
     }
+    input->touching = true;
 
     // Convert the client normalized coordinates to touchport coordinates
     auto coords = client_to_touchport(input, {from_clamped_netfloat(packet->x, 0.0f, 1.0f) * 65535.f, from_clamped_netfloat(packet->y, 0.0f, 1.0f) * 65535.f}, {65535.f, 65535.f});
@@ -932,8 +958,14 @@ namespace input {
    */
   void passthrough(std::shared_ptr<input_t> &input, PSS_PEN_PACKET packet) {
     if (!config::input.mouse) {
+      if (std::exchange(input->drawing, false)) {
+        platf::pen_input_t cancel {};
+        cancel.eventType = LI_TOUCH_EVENT_CANCEL_ALL;
+        platf::pen_update(input->client_context.get(), {}, cancel);
+      }
       return;
     }
+    input->drawing = true;
 
     // Convert the client normalized coordinates to touchport coordinates
     auto coords = client_to_touchport(input, {from_clamped_netfloat(packet->x, 0.0f, 1.0f) * 65535.f, from_clamped_netfloat(packet->y, 0.0f, 1.0f) * 65535.f}, {65535.f, 65535.f});
@@ -1080,6 +1112,23 @@ namespace input {
 
   void passthrough(std::shared_ptr<input_t> &input, PNV_MULTI_CONTROLLER_PACKET packet) {
     if (!config::input.controller) {
+      if (packet->controllerNumber >= 0 && packet->controllerNumber < input->gamepads.size()) {
+        auto &gamepad = input->gamepads[packet->controllerNumber];
+        if (gamepad.id >= 0) {
+          if (gamepad.back_timeout_id) {
+            task_pool.cancel(gamepad.back_timeout_id);
+            gamepad.back_timeout_id = nullptr;
+          }
+          if (!(packet->activeGamepadMask & (1 << packet->controllerNumber))) {
+            free_gamepad(platf_input, gamepad.id);
+            gamepad.id = -1;
+          } else if (gamepad.gamepad_state != platf::gamepad_state_t {}) {
+            platf::gamepad_update(platf_input, gamepad.id, {});
+          }
+          gamepad.gamepad_state = {};
+          gamepad.back_button_state = button_state_e::NONE;
+        }
+      }
       return;
     }
 
@@ -1155,7 +1204,7 @@ namespace input {
     if (platf::BACK & bf) {
       if (platf::BACK & bf_new) {
         // Don't emulate home button if timeout < 0
-        if (config::input.back_button_timeout >= 0ms) {
+        if (const auto timeout = config::input.back_button_timeout.load(); timeout >= 0ms) {
           auto f = [input, controller = packet->controllerNumber]() {
             auto &gamepad = input->gamepads[controller];
 
@@ -1180,7 +1229,7 @@ namespace input {
             gamepad.back_timeout_id = nullptr;
           };
 
-          gamepad.back_timeout_id = task_pool.pushDelayed(std::move(f), config::input.back_button_timeout).task_id;
+          gamepad.back_timeout_id = task_pool.pushDelayed(std::move(f), timeout).task_id;
         }
       } else if (gamepad.back_timeout_id) {
         task_pool.cancel(gamepad.back_timeout_id);
@@ -1191,6 +1240,59 @@ namespace input {
     platf::gamepad_update(platf_input, gamepad.id, gamepad_state);
 
     gamepad.gamepad_state = gamepad_state;
+  }
+
+  template<typename Packet>
+  bool fits_input_packet(std::span<const std::uint8_t> packet, std::uint32_t declared) {
+    return declared == sizeof(Packet) - sizeof(std::uint32_t) && packet.size() >= sizeof(Packet);
+  }
+
+  bool valid_input_packet(std::span<const std::uint8_t> packet) {
+    NV_INPUT_HEADER header {};
+    if (packet.size() < sizeof(header)) {
+      return false;
+    }
+    std::memcpy(&header, packet.data(), sizeof(header));
+
+    const std::uint32_t declared = util::endian::big(header.size);
+    if (declared < sizeof(header.magic) || declared > packet.size() - sizeof(header.size)) {
+      return false;
+    }
+
+    switch (util::endian::little(header.magic)) {
+      case MOUSE_MOVE_REL_MAGIC_GEN5:
+        return fits_input_packet<NV_REL_MOUSE_MOVE_PACKET>(packet, declared);
+      case MOUSE_MOVE_ABS_MAGIC:
+        return fits_input_packet<NV_ABS_MOUSE_MOVE_PACKET>(packet, declared);
+      case MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5:
+      case MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5:
+        return fits_input_packet<NV_MOUSE_BUTTON_PACKET>(packet, declared);
+      case SCROLL_MAGIC_GEN5:
+        return fits_input_packet<NV_SCROLL_PACKET>(packet, declared);
+      case SS_HSCROLL_MAGIC:
+        return fits_input_packet<SS_HSCROLL_PACKET>(packet, declared);
+      case KEY_DOWN_EVENT_MAGIC:
+      case KEY_UP_EVENT_MAGIC:
+        return fits_input_packet<NV_KEYBOARD_PACKET>(packet, declared);
+      case MULTI_CONTROLLER_MAGIC_GEN5:
+        return fits_input_packet<NV_MULTI_CONTROLLER_PACKET>(packet, declared);
+      case SS_TOUCH_MAGIC:
+        return fits_input_packet<SS_TOUCH_PACKET>(packet, declared);
+      case SS_PEN_MAGIC:
+        return fits_input_packet<SS_PEN_PACKET>(packet, declared);
+      case SS_CONTROLLER_ARRIVAL_MAGIC:
+        return fits_input_packet<SS_CONTROLLER_ARRIVAL_PACKET>(packet, declared);
+      case SS_CONTROLLER_TOUCH_MAGIC:
+        return fits_input_packet<SS_CONTROLLER_TOUCH_PACKET>(packet, declared);
+      case SS_CONTROLLER_MOTION_MAGIC:
+        return fits_input_packet<SS_CONTROLLER_MOTION_PACKET>(packet, declared);
+      case SS_CONTROLLER_BATTERY_MAGIC:
+        return fits_input_packet<SS_CONTROLLER_BATTERY_PACKET>(packet, declared);
+      case UTF8_TEXT_EVENT_MAGIC:
+        return declared - sizeof(header.magic) <= UTF8_TEXT_EVENT_MAX_COUNT;
+      default:
+        return true;
+    }
   }
 
   enum class batch_result_e {
@@ -1582,6 +1684,11 @@ namespace input {
       return;
     }
 
+    if (!valid_input_packet(input_data)) {
+      BOOST_LOG(warning) << "Dropping malformed input packet of size ["sv << input_data.size() << ']';
+      return;
+    }
+
     // Have some input permission
     // Otherwise have all input permission
     if ((permission & crypto::PERM::_all_inputs) != crypto::PERM::_all_inputs) {
@@ -1643,11 +1750,7 @@ namespace input {
     task_pool.push(passthrough_next_message, input);
   }
 
-  void reset(std::shared_ptr<input_t> &input) {
-    task_pool.cancel(key_press_repeat_id);
-    task_pool.cancel(input->mouse_left_button_timeout);
-
-    // Ensure input is synchronous, by using the task_pool
+  void release_buttons() {
     task_pool.push([]() {
       for (int x = 0; x < mouse_press.size(); ++x) {
         if (mouse_press[x]) {
@@ -1655,16 +1758,32 @@ namespace input {
           mouse_press[x] = false;
         }
       }
+    });
+  }
 
+  void release_keys() {
+    task_pool.push([]() {
       for (auto &kp : key_press) {
         if (!kp.second) {
           // already released
           continue;
         }
-        platf::keyboard_update(platf_input, vk_from_kpid(kp.first) & 0x00FF, true, flags_from_kpid(kp.first));
-        key_press[kp.first] = false;
+        const auto sent = key_sent.find(kp.first);
+        const short mapped = sent != std::end(key_sent) ? sent->second : vk_from_kpid(kp.first) & 0x00FF;
+        platf::keyboard_update(platf_input, mapped, true, flags_from_kpid(kp.first));
+        kp.second = false;
       }
+      key_sent.clear();
     });
+  }
+
+  void reset(std::shared_ptr<input_t> &input) {
+    task_pool.cancel(key_press_repeat_id);
+    task_pool.cancel(input->mouse_left_button_timeout);
+
+    // Ensure input is synchronous, by using the task_pool
+    release_buttons();
+    release_keys();
   }
 
   class deinit_t: public platf::deinit_t {

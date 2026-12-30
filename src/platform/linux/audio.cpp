@@ -448,7 +448,7 @@ namespace platf {
         // An attempt was made to always use default to match the switching mechanic,
         // but this happens right after the swap so the default returned by PA was not
         // the new one just set!
-        auto sink_name = config::audio.sink;
+        auto sink_name = config::audio.sink.copy();
         if (sink_name.empty()) {
           sink_name = requested_sink;
         }

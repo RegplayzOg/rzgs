@@ -1078,6 +1078,37 @@ namespace platf {
     }
   }
 
+  bool open_app(const std::string &argument) {
+    std::array<wchar_t, 32768> own {};
+    auto length = GetModuleFileNameW(nullptr, own.data(), (DWORD) own.size());
+    if (length == 0 || length >= own.size()) {
+      return false;
+    }
+
+    std::error_code ec;
+    auto app = std::filesystem::path(own.data()).parent_path() / L"rzgs.exe";
+    if (!std::filesystem::is_regular_file(app, ec)) {
+      return false;
+    }
+
+    boost::process::v1::environment _env = boost::this_process::environment();
+    auto working_dir = boost::filesystem::path(app.parent_path().wstring());
+    auto command = "\"" + to_utf8(app.wstring()) + "\"";
+    if (!argument.empty()) {
+      command += " " + argument;
+    }
+
+    auto child = run_command(false, false, command, working_dir, _env, nullptr, ec, nullptr);
+    if (ec) {
+      BOOST_LOG(warning) << "Couldn't open the rzgs app: "sv << ec.message();
+      return false;
+    }
+
+    BOOST_LOG(info) << "Opened the rzgs app"sv;
+    child.detach();
+    return true;
+  }
+
   void adjust_thread_priority(thread_priority_e priority) {
     int win32_priority;
 
@@ -1149,6 +1180,14 @@ namespace platf {
 
     // Promote ourselves to high priority class
     SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
+
+    PROCESS_POWER_THROTTLING_STATE power_throttling {};
+    power_throttling.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    power_throttling.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    power_throttling.StateMask = 0;
+    if (!SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &power_throttling, sizeof(power_throttling))) {
+      BOOST_LOG(warning) << "Unable to opt out of power throttling: "sv << GetLastError();
+    }
 
     // Modify NVIDIA control panel settings again, in case they have been changed externally since sunshine launch
     if (nvprefs_instance.load()) {

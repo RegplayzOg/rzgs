@@ -327,6 +327,74 @@ std::wstring getPrimaryDisplay() {
 	return primaryDeviceName;
 }
 
+static bool isOnlyDisplay(const wchar_t* deviceName, bool& deviceActive) {
+	deviceActive = false;
+	bool othersActive = false;
+	DISPLAY_DEVICEW displayDevice{};
+	displayDevice.cb = sizeof(displayDevice);
+	for (DWORD i = 0; EnumDisplayDevicesW(nullptr, i, &displayDevice, 0); i++) {
+		if (!(displayDevice.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)) {
+			continue;
+		}
+		if (wcscmp(displayDevice.DeviceName, deviceName) == 0) {
+			deviceActive = true;
+		} else {
+			othersActive = true;
+		}
+	}
+	return deviceActive && !othersActive;
+}
+
+bool isDisplayActive(const wchar_t* deviceName) {
+	bool deviceActive;
+	isOnlyDisplay(deviceName, deviceActive);
+	return deviceActive;
+}
+
+bool makeOnlyDisplay(const wchar_t* deviceName) {
+	for (int attempt = 0; attempt < 6; attempt++) {
+		bool deviceActive;
+		if (isOnlyDisplay(deviceName, deviceActive)) {
+			return true;
+		}
+
+		DEVMODEW mode{};
+		mode.dmSize = sizeof(mode);
+		bool haveMode = EnumDisplaySettingsW(deviceName, deviceActive ? ENUM_CURRENT_SETTINGS : ENUM_REGISTRY_SETTINGS, &mode);
+		if (!deviceActive && (!haveMode || !mode.dmPelsWidth || !mode.dmPelsHeight)) {
+			mode = {};
+			mode.dmSize = sizeof(mode);
+			mode.dmPelsWidth = 1920;
+			mode.dmPelsHeight = 1080;
+			haveMode = true;
+		}
+		if (haveMode) {
+			mode.dmPosition.x = 0;
+			mode.dmPosition.y = 0;
+			mode.dmFields = deviceActive ? DM_POSITION : DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+			if (ChangeDisplaySettingsExW(deviceName, &mode, nullptr, CDS_UPDATEREGISTRY | CDS_NORESET | CDS_SET_PRIMARY, nullptr) == DISP_CHANGE_SUCCESSFUL) {
+				DISPLAY_DEVICEW displayDevice{};
+				displayDevice.cb = sizeof(displayDevice);
+				for (DWORD i = 0; EnumDisplayDevicesW(nullptr, i, &displayDevice, 0); i++) {
+					if (!(displayDevice.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) || wcscmp(displayDevice.DeviceName, deviceName) == 0) {
+						continue;
+					}
+					DEVMODEW off{};
+					off.dmSize = sizeof(off);
+					off.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+					ChangeDisplaySettingsExW(displayDevice.DeviceName, &off, nullptr, CDS_UPDATEREGISTRY | CDS_NORESET, nullptr);
+				}
+				ChangeDisplaySettingsExW(nullptr, nullptr, nullptr, 0, nullptr);
+			}
+		}
+
+		Sleep(250);
+	}
+
+	bool deviceActive;
+	return isOnlyDisplay(deviceName, deviceActive);
+}
+
 bool setPrimaryDisplay(const wchar_t* primaryDeviceName) {
 	DEVMODEW primaryDevMode{};
 	if (!getDeviceSettings(primaryDeviceName, primaryDevMode)) {

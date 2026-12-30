@@ -53,8 +53,9 @@ namespace platf {
       auto mic = std::make_unique<av_mic_t>();
       const char *audio_sink = "";
 
-      if (!config::audio.sink.empty()) {
-        audio_sink = config::audio.sink.c_str();
+      const auto configured_sink = config::audio.sink.load();
+      if (!configured_sink->empty()) {
+        audio_sink = configured_sink->c_str();
       }
 
       if ((audio_capture_device = [AVAudio findMicrophone:[NSString stringWithUTF8String:audio_sink]]) == nullptr) {

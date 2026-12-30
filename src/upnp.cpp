@@ -84,7 +84,7 @@ namespace upnp {
       });
 
       // Only map port for the Web Manager if it is configured to accept connection from WAN
-      if (net::from_enum_string(config::nvhttp.origin_web_ui_allowed) > net::LAN) {
+      if (net::from_enum_string(*config::nvhttp.origin_web_ui_allowed.load()) > net::LAN) {
         mappings.emplace_back(mapping_t {{wm_http, wm_http, "TCP"s}, "Sunshine - Web UI"s});
       }
 
@@ -93,6 +93,7 @@ namespace upnp {
     }
 
     ~deinit_t() {
+      stop_event.raise(true);
       upnp_thread.join();
     }
 
@@ -132,9 +133,8 @@ namespace upnp {
           if (pinholeAllowed) {
             // Create pinholes for each port
             auto mapping_period = std::to_string(PORT_MAPPING_LIFETIME.count());
-            auto shutdown_event = mail::man->event<bool>(mail::shutdown);
 
-            for (auto it = std::begin(mappings); it != std::end(mappings) && !shutdown_event->peek(); ++it) {
+            for (auto it = std::begin(mappings); it != std::end(mappings) && !stop_event.peek(); ++it) {
               auto mapping = *it;
               char uniqueId[8];
 
@@ -300,7 +300,6 @@ namespace upnp {
      * @brief Maintains UPnP port forwarding rules
      */
     void upnp_thread_proc() {
-      auto shutdown_event = mail::man->event<bool>(mail::shutdown);
       bool mapped = false;
       IGDdatas data;
       urls_t mapped_urls;
@@ -335,7 +334,7 @@ namespace upnp {
 
         BOOST_LOG(debug) << "Found valid IGD device: "sv << urls->rootdescURL;
 
-        for (auto it = std::begin(mappings); it != std::end(mappings) && !shutdown_event->peek(); ++it) {
+        for (auto it = std::begin(mappings); it != std::end(mappings) && !stop_event.peek(); ++it) {
           map_upnp_port(data, urls, lan_addr_str, *it);
         }
 
@@ -353,7 +352,7 @@ namespace upnp {
 
         mapped = true;
         mapped_urls = std::move(urls);
-      } while (!shutdown_event->view(REFRESH_INTERVAL));
+      } while (!stop_event.view(REFRESH_INTERVAL));
 
       if (mapped) {
         // Unmap ports upon termination
@@ -363,11 +362,12 @@ namespace upnp {
     }
 
     std::vector<mapping_t> mappings;
+    safe::event_t<bool> stop_event;
     std::thread upnp_thread;
   };
 
   std::unique_ptr<platf::deinit_t> start() {
-    if (!config::sunshine.flags[config::flag::UPNP]) {
+    if (!config::sunshine.upnp) {
       return nullptr;
     }
 

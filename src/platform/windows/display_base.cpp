@@ -121,6 +121,7 @@ namespace platf::dxgi {
     BOOST_LOG(info) << "Display refresh rate [" << display_refresh_rate_decimal << "Hz]";
     BOOST_LOG(info) << "Requested frame rate [" << display->client_frame_rate << "fps]";
     display->display_refresh_rate_rounded = lround(display_refresh_rate_decimal);
+    display->refresh_rate = display->display_refresh_rate_rounded;
     return 0;
   }
 

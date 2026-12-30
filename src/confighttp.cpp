@@ -582,7 +582,7 @@ namespace confighttp {
 
       file_tree["current_app"] = proc::proc.get_running_app_uuid();
       file_tree["host_uuid"] = http::unique_id;
-      file_tree["host_name"] = config::nvhttp.sunshine_name;
+      file_tree["host_name"] = config::nvhttp.sunshine_name.copy();
 
       send_response(response, file_tree);
     } catch (std::exception &e) {
@@ -1012,6 +1012,7 @@ namespace confighttp {
     for (auto &[name, value] : vars) {
       output_tree[name] = value;
     }
+    output_tree["restart_needed"] = config::restart_needed();
     send_response(response, output_tree);
   }
 
@@ -1027,7 +1028,7 @@ namespace confighttp {
 
     nlohmann::json output_tree;
     output_tree["status"] = true;
-    output_tree["locale"] = config::sunshine.locale;
+    output_tree["locale"] = config::sunshine.locale.copy();
     send_response(response, output_tree);
   }
 
@@ -1061,7 +1062,7 @@ namespace confighttp {
       nlohmann::json output_tree;
       nlohmann::json input_tree = nlohmann::json::parse(ss);
       for (const auto &[k, v] : input_tree.items()) {
-        if (v.is_null() || (v.is_string() && v.get<std::string>().empty())) {
+        if (k == "restart_needed" || v.is_null() || (v.is_string() && v.get<std::string>().empty())) {
           continue;
         }
 
@@ -1069,8 +1070,16 @@ namespace confighttp {
         // we should migrate the config file to straight json and get rid of all this nonsense
         config_stream << k << " = " << (v.is_string() ? v.get<std::string>() : v.dump()) << std::endl;
       }
-      file_handler::write_file(config::sunshine.config_file.c_str(), config_stream.str());
+      const auto file_content = config_stream.str();
+      if (file_handler::write_file(config::sunshine.config_file.c_str(), file_content)) {
+        throw std::runtime_error("The settings file could not be written");
+      }
+
+      const auto changes = config::reload(file_content);
       output_tree["status"] = true;
+      output_tree["live"] = changes.live;
+      output_tree["next"] = changes.next;
+      output_tree["restart"] = changes.restart;
       send_response(response, output_tree);
     } catch (std::exception &e) {
       BOOST_LOG(warning) << "SaveConfig: "sv << e.what();
@@ -1251,7 +1260,7 @@ namespace confighttp {
       std::string deviceName = input_tree.value("deviceName", "");
       output_tree["otp"] = nvhttp::request_otp(passphrase, deviceName);
       output_tree["ip"] = platf::get_local_ip_for_gateway();
-      output_tree["name"] = config::nvhttp.sunshine_name;
+      output_tree["name"] = config::nvhttp.sunshine_name.copy();
       output_tree["status"] = true;
       output_tree["message"] = "OTP created, effective within 3 minutes.";
       send_response(response, output_tree);
@@ -1395,6 +1404,7 @@ namespace confighttp {
       }
       std::string uuid = input_tree["uuid"].get<std::string>();
 
+      const auto config_use = config::use();
       nlohmann::json output_tree;
       const auto &apps = proc::proc.get_apps();
       for (auto &app : apps) {

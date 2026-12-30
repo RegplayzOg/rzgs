@@ -161,9 +161,10 @@ namespace audio {
     // 1. Virtual sink
     // 2. Audio sink
     // 3. Host
-    std::string *sink = &ref->sink.host;
-    if (!config::audio.sink.empty()) {
-      sink = &config::audio.sink;
+    const std::string *sink = &ref->sink.host;
+    const auto configured_sink = config::audio.sink.load();
+    if (!configured_sink->empty()) {
+      sink = configured_sink.get();
     }
 
     // Prefer the virtual sink if host playback is disabled or there's no other sink
@@ -260,7 +261,7 @@ namespace audio {
       return false;
     }
 
-    const std::string &sink = ctx.sink.host.empty() ? config::audio.sink : ctx.sink.host;
+    const std::string sink = ctx.sink.host.empty() ? config::audio.sink.copy() : ctx.sink.host;
     if (sink.empty()) {
       return false;
     }
@@ -315,7 +316,7 @@ namespace audio {
     }
 
     // Change back to the host sink, unless there was none
-    const std::string &sink = ctx.sink.host.empty() ? config::audio.sink : ctx.sink.host;
+    const std::string sink = ctx.sink.host.empty() ? config::audio.sink.copy() : ctx.sink.host;
     if (!sink.empty()) {
       // Best effort, it's allowed to fail
       ctx.control->set_sink(sink);

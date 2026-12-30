@@ -82,7 +82,7 @@
   import ResourceCard from './ResourceCard.vue'
   import ApolloVersion from './apollo_version'
 
-  console.log("Hello, Apollo!")
+  console.log("Hello, rzgs!")
   let app = createApp({
     components: {
       Navbar,
@@ -129,13 +129,13 @@
         return this.version.isGreater(this.githubVersion);
       },
       stableBuildAvailable() {
-        if (!this.githubVersion || !this.version) {
+        if (!this.githubVersion || !this.version || this.buildVersionIsDirty) {
           return false;
         }
         return this.githubVersion.isGreater(this.version);
       },
       preReleaseBuildAvailable() {
-        if (!this.preReleaseVersion || !this.githubVersion || !this.version) {
+        if (!this.preReleaseVersion || !this.githubVersion || !this.version || this.buildVersionIsDirty) {
           return false;
         }
         return this.preReleaseVersion.isGreater(this.version, true) && this.preReleaseVersion.isGreater(this.githubVersion, true);

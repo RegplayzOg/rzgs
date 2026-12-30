@@ -17,6 +17,8 @@ namespace input {
 
   void print(void *input);
   void reset(std::shared_ptr<input_t> &input);
+  void release_buttons();
+  void release_keys();
   void passthrough(std::shared_ptr<input_t> &input, std::vector<std::uint8_t> &&input_data, const crypto::PERM& permission);
 
   [[nodiscard]] std::unique_ptr<platf::deinit_t> init();

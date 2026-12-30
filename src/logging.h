@@ -56,6 +56,8 @@ namespace logging {
    */
   [[nodiscard]] std::unique_ptr<deinit_t> init(int min_log_level, const std::string &log_file);
 
+  void set_min_log_level(int min_log_level);
+
   /**
    * @brief Setup AV logging.
    * @param min_log_level The log level.

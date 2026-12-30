@@ -44,6 +44,7 @@ namespace proc {
 
 #ifdef _WIN32
   extern VDISPLAY::DRIVER_STATUS vDisplayDriverStatus;
+  void keep_shared_display();
 #endif
 
   typedef config::prep_cmd_t cmd_t;
@@ -105,7 +106,6 @@ namespace proc {
     KITTY_DEFAULT_CONSTR_MOVE_THROW(proc_t)
 
     std::string display_name;
-    std::string initial_display;
     std::string mode_changed_display;
     bool initial_hdr = false;
     bool virtual_display = false;
@@ -147,7 +147,6 @@ namespace proc {
     boost::process::v1::environment _env;
 
     std::shared_ptr<rtsp_stream::launch_session_t> _launch_session;
-    std::shared_ptr<config::input_t> _saved_input_config;
 
     std::vector<ctx_t> _apps;
     ctx_t _app;
@@ -175,6 +174,7 @@ namespace proc {
 
   std::string validate_app_image_path(std::string app_image_path);
   void refresh(const std::string &file_name, bool needs_terminate = true);
+  void refresh_apps();
   void migrate_apps(nlohmann::json* fileTree_p, nlohmann::json* inputTree_p);
   std::optional<proc::proc_t> parse(const std::string &file_name);
 
@@ -194,9 +194,9 @@ namespace proc {
 
   extern proc_t proc;
 
-  extern int input_only_app_id;
+  extern std::atomic<int> input_only_app_id;
   extern std::string input_only_app_id_str;
-  extern int terminate_app_id;
+  extern std::atomic<int> terminate_app_id;
   extern std::string terminate_app_id_str;
 }  // namespace proc
 

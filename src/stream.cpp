@@ -4,6 +4,7 @@
  */
 
 // standard includes
+#include <cstring>
 #include <fstream>
 #include <future>
 #include <queue>
@@ -348,6 +349,8 @@ namespace stream {
   };
 
   struct session_t {
+    config::use_t config_use;
+
     config_t config;
 
     safe::mail_t mail;
@@ -373,9 +376,11 @@ namespace stream {
       std::uint64_t gcm_iv_counter;
 
       safe::mail_raw_t::event_t<bool> idr_events;
+      safe::mail_raw_t::event_t<bool> background;
       safe::mail_raw_t::event_t<std::pair<int64_t, int64_t>> invalidate_ref_frames_events;
 
       std::unique_ptr<platf::deinit_t> qos;
+      bool internet_peer = false;
     } video;
 
     struct {
@@ -586,14 +591,18 @@ namespace stream {
         return;
       }
 
-      session->pingTimeout = std::chrono::steady_clock::now() + config::stream.ping_timeout;
+      session->pingTimeout = std::chrono::steady_clock::now() + config::stream.ping_timeout.load();
 
       switch (event.type) {
         case ENET_EVENT_TYPE_RECEIVE:
           {
             net::packet_t packet {event.packet};
 
-            auto type = *(std::uint16_t *) packet->data;
+            std::uint16_t type;
+            if (!packet->data || packet->dataLength < sizeof(type)) {
+              break;
+            }
+            std::memcpy(&type, packet->data, sizeof(type));
             std::string_view payload {(char *) packet->data + sizeof(type), packet->dataLength - sizeof(type)};
 
             call(type, session, payload, false);
@@ -978,7 +987,14 @@ namespace stream {
     server->map(packetTypes[IDX_INPUT_DATA], [&](session_t *session, const std::string_view &payload) {
       BOOST_LOG(debug) << "type [IDX_INPUT_DATA]"sv;
 
+      if (payload.size() < sizeof(std::int32_t)) {
+        return;
+      }
+
       auto tagged_cipher_length = util::endian::big(*(int32_t *) payload.data());
+      if (tagged_cipher_length < 16 || (size_t) tagged_cipher_length > payload.size() - sizeof(tagged_cipher_length)) {
+        return;
+      }
       std::string_view tagged_cipher {payload.data() + sizeof(tagged_cipher_length), (size_t) tagged_cipher_length};
 
       std::vector<uint8_t> plaintext;
@@ -1011,11 +1027,12 @@ namespace stream {
 
       uint8_t cmdIndex = *(uint8_t*)payload.data();
 
-      if (cmdIndex < config::sunshine.server_cmds.size()) {
-        const auto& cmd = config::sunshine.server_cmds[cmdIndex];
+      const auto server_cmds = config::sunshine.server_cmds.load();
+      if (cmdIndex < server_cmds->size()) {
+        const auto& cmd = (*server_cmds)[cmdIndex];
         BOOST_LOG(info) << "Executing server command: " << cmd.cmd_name;
 
-        auto exec_thread = std::thread([&cmd]{
+        auto exec_thread = std::thread([cmd]{
           std::error_code ec;
           auto env = proc::proc.get_env();
           boost::filesystem::path working_dir = proc::find_working_directory(cmd.cmd_val, env);
@@ -1055,6 +1072,12 @@ namespace stream {
     server->map(packetTypes[IDX_ENCRYPTED], [server](session_t *session, const std::string_view &payload) {
       BOOST_LOG(verbose) << "type [IDX_ENCRYPTED]"sv;
 
+      constexpr auto header_rest = sizeof(control_encrypted_t) - sizeof(std::uint16_t);
+      if (payload.size() < header_rest) {
+        BOOST_LOG(warning) << "Control: Runt packet"sv;
+        return;
+      }
+
       auto header = (control_encrypted_p) (payload.data() - 2);
 
       auto length = util::endian::little(header->length);
@@ -1066,6 +1089,10 @@ namespace stream {
       }
 
       auto tagged_cipher_length = length - 4;
+      if ((size_t) tagged_cipher_length > payload.size() - header_rest) {
+        BOOST_LOG(warning) << "Control: Truncated packet"sv;
+        return;
+      }
       std::string_view tagged_cipher {(char *) header->payload(), (size_t) tagged_cipher_length};
 
       auto &cipher = session->control.cipher;
@@ -1398,7 +1425,7 @@ namespace stream {
         frame_header.frame_processing_latency = 0;
       }
 
-      auto fecPercentage = config::stream.fec_percentage;
+      auto fecPercentage = config::stream.fec_percentage.load();
 
       // Insert space for packet headers
       auto blocksize = session->config.packetsize + MAX_RTP_HEADER_SIZE;
@@ -1472,6 +1499,12 @@ namespace stream {
         // unusually small packet size.
         // Generic Segmentation Offload on Linux can't do more than 64.
         send_batch_size = std::min<size_t>(64, send_batch_size);
+
+        if (session->video.internet_peer) {
+          const size_t paced_bps = std::clamp<size_t>((size_t) session->config.monitor.bitrate * 1000 * 10, 100'000'000, 800'000'000);
+          ratecontrol_packets_in_1ms = std::max<size_t>(1, paced_bps / 1000 / blocksize / 8);
+          send_batch_size = std::min(send_batch_size, std::max<size_t>(8, ratecontrol_packets_in_1ms));
+        }
 
         // Don't ignore the last ratecontrol group of the previous frame
         auto ratecontrol_frame_start = std::max(ratecontrol_next_frame_start, std::chrono::steady_clock::now());
@@ -1679,6 +1712,10 @@ namespace stream {
       TUPLE_2D_REF(channel_data, packet_data, *packet);
       auto session = (session_t *) channel_data;
 
+      if (session->video.background->peek()) {
+        continue;
+      }
+
       auto sequenceNumber = session->audio.sequenceNumber;
       auto timestamp = session->audio.timestamp;
 
@@ -1869,10 +1906,10 @@ namespace stream {
     auto start_time = std::chrono::steady_clock::now();
     auto current_time = start_time;
 
-    while (current_time - start_time < config::stream.ping_timeout) {
+    while (current_time - start_time < timeout) {
       auto delta_time = current_time - start_time;
 
-      auto msg_opt = messages->pop(config::stream.ping_timeout - delta_time);
+      auto msg_opt = messages->pop(timeout - delta_time);
       if (!msg_opt) {
         break;
       }
@@ -1916,6 +1953,11 @@ namespace stream {
     auto address = session->video.peer.address();
     session->video.qos = platf::enable_socket_qos(ref->video_sock.native_handle(), address, session->video.peer.port(), platf::qos_data_type_e::video, session->config.videoQosType != 0);
 
+    const auto peer_address = net::normalize_address(address);
+    const bool cgnat_peer = peer_address.is_v4() && (peer_address.to_v4().to_uint() & 0xFFC00000) == 0x64400000;
+    session->video.internet_peer = cgnat_peer || net::from_address(peer_address.to_string()) == net::WAN;
+    BOOST_LOG(info) << "Video pacing: "sv << (session->video.internet_peer ? "internet"sv : "local network"sv);
+
     BOOST_LOG(debug) << "Start capturing Video"sv;
     video::capture(session->mail, session->config.monitor, session);
   }
@@ -1958,6 +2000,17 @@ namespace stream {
 
     bool uuid_match(const session_t &session, const std::string_view& uuid) {
       return session.device_uuid == uuid;
+    }
+
+    void set_background(session_t &session, bool on) {
+      if (session.video.background->peek() == on) {
+        return;
+      }
+      BOOST_LOG(info) << "Session: [" << session.device_name << "] is " << (on ? "in the background, slowing its stream down" : "back in front");
+      session.video.background->raise(on);
+      if (!on) {
+        session.video.idr_events->raise(true);
+      }
     }
 
     bool update_device_info(session_t& session, const std::string& name, const crypto::PERM& newPerm) {
@@ -2023,6 +2076,10 @@ namespace stream {
     }
 
     void join(session_t &session) {
+#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
+      system_tray::update_tray_device_left(session.device_uuid);
+#endif
+
       // Current Nvidia drivers have a bug where NVENC can deadlock the encoder thread with hardware-accelerated
       // GPU scheduling enabled. If this happens, we will terminate ourselves and the service can restart.
       // The alternative is that Sunshine can never start another session until it's manually restarted.
@@ -2110,12 +2167,16 @@ namespace stream {
       session.audio.peer.address(addr);
       session.audio.peer.port(0);
 
-      session.pingTimeout = std::chrono::steady_clock::now() + config::stream.ping_timeout;
+      session.pingTimeout = std::chrono::steady_clock::now() + config::stream.ping_timeout.load();
 
       session.audioThread = std::thread {audioThread, &session};
       session.videoThread = std::thread {videoThread, &session};
 
       session.state.store(state_e::RUNNING, std::memory_order_relaxed);
+
+#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
+      system_tray::update_tray_device_joined(session.device_uuid, session.device_name);
+#endif
 
       // If this is the first session, invoke the platform callbacks
       if (++running_sessions == 1) {
@@ -2147,6 +2208,7 @@ namespace stream {
 
     std::shared_ptr<session_t> alloc(config_t &config, rtsp_stream::launch_session_t &launch_session) {
       auto session = std::make_shared<session_t>();
+      session->config_use = config::use();
 
       auto mail = std::make_shared<safe::mail_raw_t>();
 
@@ -2171,6 +2233,7 @@ namespace stream {
       };
 
       session->video.idr_events = mail->event<bool>(mail::idr);
+      session->video.background = mail->event<bool>(mail::background);
       session->video.invalidate_ref_frames_events = mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames);
       session->video.lowseq = 0;
       session->video.ping_payload = launch_session.av_ping_payload;

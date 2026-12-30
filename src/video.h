@@ -339,6 +339,17 @@ namespace video {
   extern int active_hevc_mode;
   extern int active_av1_mode;
   extern bool last_encoder_probe_supported_ref_frames_invalidation;
+
+  struct codec_support_t {
+    int hevc_mode;
+    int av1_mode;
+    std::array<bool, 3> yuv444;
+  };
+
+  codec_support_t codec_support();
+  void request_probe();
+  bool probe_requested();
+
   extern std::array<bool, 3> last_encoder_probe_supported_yuv444_for_codec;  // 0 - H.264, 1 - HEVC, 2 - AV1
 
   void capture(

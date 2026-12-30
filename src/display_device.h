@@ -38,6 +38,8 @@ namespace display_device {
    */
   [[nodiscard]] std::unique_ptr<platf::deinit_t> init(const std::filesystem::path &persistence_filepath, const config::video_t &video_config);
 
+  void set_revert_delay(std::chrono::milliseconds delay);
+
   /**
    * @brief Map the output name to a specific display.
    * @param output_name The user-configurable output name.

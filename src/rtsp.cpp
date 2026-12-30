@@ -495,15 +495,18 @@ namespace rtsp_stream {
         return;
       }
 
+      launch_session->config_use = config::use();
+
       // Raise the new launch session to prepare for the RTSP handshake
       launch_event.raise(std::move(launch_session));
 
       // Arm the timer to expire this launch session if the client times out
-      raised_timer.expires_after(config::stream.ping_timeout);
+      raised_timer.expires_after(config::stream.ping_timeout.load());
       raised_timer.async_wait([this](const boost::system::error_code &ec) {
         if (!ec) {
           auto discarded = launch_event.pop(0s);
           if (discarded) {
+            discarded->config_use.release();
             BOOST_LOG(debug) << "Event timeout: "sv << discarded->unique_id;
           }
         }
@@ -523,7 +526,9 @@ namespace rtsp_stream {
           BOOST_LOG(error) << "Attempted to clear unexpected session: "sv << launch_session_id << " vs "sv << launch_session->id;
         } else {
           raised_timer.cancel();
-          launch_event.pop();
+          if (auto cleared = launch_event.pop(0s)) {
+            cleared->config_use.release();
+          }
         }
       }
     }
@@ -1115,8 +1120,8 @@ namespace rtsp_stream {
 
       // If the FEC percentage isn't too high, adjust the configured bitrate to ensure video
       // traffic doesn't exceed the user's selected bitrate when the FEC shards are included.
-      if (config::stream.fec_percentage <= 80) {
-        configuredBitrateKbps /= 100.f / (100 - config::stream.fec_percentage);
+      if (const int fec_percentage = config::stream.fec_percentage; fec_percentage <= 80) {
+        configuredBitrateKbps /= 100.f / (100 - fec_percentage);
       }
 
       // Adjust the bitrate to account for audio traffic bandwidth usage (capped at 20% reduction).

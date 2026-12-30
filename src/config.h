@@ -5,10 +5,15 @@
 #pragma once
 
 // standard includes
+#include <atomic>
 #include <bitset>
 #include <chrono>
+#include <concepts>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -18,6 +23,95 @@
 namespace config {
   // track modified config options
   inline std::unordered_map<std::string, std::string> modified_config_settings;
+
+  template<class T>
+  class live_t {
+  public:
+    live_t(T initial = {}):
+        value {initial} {
+    }
+
+    live_t(const live_t &other):
+        value {other.load()} {
+    }
+
+    live_t &operator=(const live_t &other) {
+      value.store(other.load(), std::memory_order_relaxed);
+      return *this;
+    }
+
+    live_t &operator=(T other) {
+      value.store(other, std::memory_order_relaxed);
+      return *this;
+    }
+
+    T load() const {
+      return value.load(std::memory_order_relaxed);
+    }
+
+    operator T() const {
+      return load();
+    }
+
+  private:
+    std::atomic<T> value;
+  };
+
+  template<class T>
+  class shared_t {
+  public:
+    shared_t():
+        shared_t(T {}) {
+    }
+
+    shared_t(T initial):
+        value {std::make_shared<const T>(std::move(initial))} {
+    }
+
+    shared_t(const char *initial) requires std::same_as<T, std::string>
+        :
+        shared_t(T {initial}) {
+    }
+
+    shared_t(const shared_t &other):
+        value {other.load()} {
+    }
+
+    shared_t &operator=(const shared_t &other) {
+      value.store(other.load());
+      return *this;
+    }
+
+    shared_t &operator=(T other) {
+      value.store(std::make_shared<const T>(std::move(other)));
+      return *this;
+    }
+
+    std::shared_ptr<const T> load() const {
+      return value.load();
+    }
+
+    T copy() const {
+      return *load();
+    }
+
+    operator T() const {
+      return copy();
+    }
+
+    friend bool operator==(const shared_t &left, std::string_view right) requires std::same_as<T, std::string>
+    {
+      return *left.load() == right;
+    }
+
+    friend std::string operator+(const char *left, const shared_t &right) requires std::same_as<T, std::string>
+    {
+      return left + *right.load();
+    }
+
+  private:
+    std::atomic<std::shared_ptr<const T>> value;
+  };
 
   struct video_t {
     bool headless_mode;
@@ -123,12 +217,16 @@ namespace config {
         std::string requested_fps;
         std::string final_resolution;
         std::string final_refresh_rate;
+
+        bool operator==(const mode_remapping_entry_t &) const = default;
       };
 
       struct mode_remapping_t {
         std::vector<mode_remapping_entry_t> mixed;  ///< To be used when `resolution_option` and `refresh_rate_option` is set to `automatic`.
         std::vector<mode_remapping_entry_t> resolution_only;  ///< To be use when only `resolution_option` is set to `automatic`.
         std::vector<mode_remapping_entry_t> refresh_rate_only;  ///< To be use when only `refresh_rate_option` is set to `automatic`.
+
+        bool operator==(const mode_remapping_t &) const = default;
       };
 
       config_option_e configuration_option;
@@ -149,15 +247,16 @@ namespace config {
     std::string fallback_mode;
     bool isolated_virtual_display_option;
     bool ignore_encoder_probe_failure;
+    std::string shared_virtual_display;
   };
 
   struct audio_t {
-    std::string sink;
-    std::string virtual_sink;
+    shared_t<std::string> sink;
+    shared_t<std::string> virtual_sink;
     bool stream;
     bool install_steam_drivers;
     bool keep_default;
-    bool auto_capture;
+    live_t<bool> auto_capture;
   };
 
   constexpr int ENCRYPTION_MODE_NEVER = 0;  // Never use video encryption, even if the client supports it
@@ -165,11 +264,11 @@ namespace config {
   constexpr int ENCRYPTION_MODE_MANDATORY = 2;  // Always use video encryption and refuse clients that can't encrypt
 
   struct stream_t {
-    std::chrono::milliseconds ping_timeout;
+    live_t<std::chrono::milliseconds> ping_timeout;
 
     std::string file_apps;
 
-    int fec_percentage;
+    live_t<int> fec_percentage;
 
     // Video encryption settings for LAN and WAN streams
     int lan_encryption_mode;
@@ -179,12 +278,12 @@ namespace config {
   struct nvhttp_t {
     // Could be any of the following values:
     // pc|lan|wan
-    std::string origin_web_ui_allowed;
+    shared_t<std::string> origin_web_ui_allowed;
 
     std::string pkey;
     std::string cert;
 
-    std::string sunshine_name;
+    shared_t<std::string> sunshine_name;
 
     std::string file_state;
 
@@ -192,29 +291,29 @@ namespace config {
   };
 
   struct input_t {
-    std::unordered_map<int, int> keybindings;
+    shared_t<std::unordered_map<int, int>> keybindings;
 
-    std::chrono::milliseconds back_button_timeout;
-    std::chrono::milliseconds key_repeat_delay;
-    std::chrono::duration<double> key_repeat_period;
+    live_t<std::chrono::milliseconds> back_button_timeout;
+    live_t<std::chrono::milliseconds> key_repeat_delay;
+    live_t<std::chrono::duration<double>> key_repeat_period;
 
-    std::string gamepad;
-    bool ds4_back_as_touchpad_click;
-    bool motion_as_ds4;
-    bool touchpad_as_ds4;
-    bool ds5_inputtino_randomize_mac;
+    shared_t<std::string> gamepad;
+    live_t<bool> ds4_back_as_touchpad_click;
+    live_t<bool> motion_as_ds4;
+    live_t<bool> touchpad_as_ds4;
+    live_t<bool> ds5_inputtino_randomize_mac;
 
-    bool keyboard;
-    bool mouse;
-    bool controller;
+    live_t<bool> keyboard;
+    live_t<bool> mouse;
+    live_t<bool> controller;
 
-    bool always_send_scancodes;
+    live_t<bool> always_send_scancodes;
 
-    bool high_resolution_scrolling;
-    bool native_pen_touch;
+    live_t<bool> high_resolution_scrolling;
+    live_t<bool> native_pen_touch;
 
-    bool enable_input_only_mode;
-    bool forward_rumble;
+    live_t<bool> enable_input_only_mode;
+    live_t<bool> forward_rumble;
   };
 
   namespace flag {
@@ -243,6 +342,8 @@ namespace config {
     std::string do_cmd;
     std::string undo_cmd;
     bool elevated;
+
+    bool operator==(const prep_cmd_t &) const = default;
   };
 
   struct server_cmd_t {
@@ -254,15 +355,17 @@ namespace config {
     std::string cmd_name;
     std::string cmd_val;
     bool elevated;
+
+    bool operator==(const server_cmd_t &) const = default;
   };
 
   struct sunshine_t {
-    bool hide_tray_controls;
-    bool enable_pairing;
-    bool enable_discovery;
+    live_t<bool> hide_tray_controls;
+    live_t<bool> enable_pairing;
+    live_t<bool> enable_discovery;
     bool envvar_compatibility_mode;
-    std::string locale;
-    int min_log_level;
+    shared_t<std::string> locale;
+    live_t<int> min_log_level;
     std::bitset<flag::FLAG_SIZE> flags;
     std::string credentials_file;
 
@@ -282,12 +385,13 @@ namespace config {
     std::string address_family;
 
     std::string log_file;
-    bool notify_pre_releases;
-    bool legacy_ordering;
-    bool system_tray;
+    live_t<bool> notify_pre_releases;
+    live_t<bool> legacy_ordering;
+    live_t<bool> system_tray;
     std::vector<prep_cmd_t> prep_cmds;
     std::vector<prep_cmd_t> state_cmds;
-    std::vector<server_cmd_t> server_cmds;
+    shared_t<std::vector<server_cmd_t>> server_cmds;
+    live_t<bool> upnp;
   };
 
   extern video_t video;
@@ -299,4 +403,65 @@ namespace config {
 
   int parse(int argc, char *argv[]);
   std::unordered_map<std::string, std::string> parse_config(const std::string_view &file_content);
+
+  class use_t {
+  public:
+    use_t() = default;
+    use_t(use_t &&other) noexcept;
+    use_t &operator=(use_t &&other) noexcept;
+    ~use_t();
+
+    void release();
+
+  private:
+    friend use_t use();
+
+    bool held = false;
+  };
+
+  [[nodiscard]] use_t use();
+
+  class alone_t {
+  public:
+    alone_t();
+    alone_t(const alone_t &) = delete;
+    alone_t &operator=(const alone_t &) = delete;
+    ~alone_t();
+
+    explicit operator bool() const {
+      return held;
+    }
+
+  private:
+    bool held;
+  };
+
+  using keys_t = std::vector<std::string>;
+
+  struct changes_t {
+    keys_t live;
+    keys_t next;
+    keys_t restart;
+  };
+
+  struct hooks_t {
+    std::function<void(const keys_t &)> alone;
+    std::function<void(const keys_t &)> after;
+    std::function<void()> idle;
+  };
+
+  enum class group_e {
+    live,
+    next,
+    restart
+  };
+
+  void set_hooks(hooks_t hooks);
+  changes_t reload(std::string_view file_content);
+  void take_over();
+  keys_t restart_needed();
+  std::vector<std::pair<std::string, group_e>> groups();
+
+  void override_output_name(std::optional<std::string> name);
+  void override_controller(std::optional<bool> enabled, std::optional<std::string> gamepad);
 }  // namespace config

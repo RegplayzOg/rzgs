@@ -197,6 +197,17 @@ namespace logging {
     return std::make_unique<deinit_t>();
   }
 
+  void set_min_log_level(int min_log_level) {
+#ifndef __ANDROID__
+    av_log_set_level(min_log_level >= 1 ? AV_LOG_QUIET : AV_LOG_DEBUG);
+    display_device::Logger::get().setLogLevel(static_cast<display_device::Logger::LogLevel>(std::clamp(min_log_level, static_cast<int>(display_device::Logger::LogLevel::verbose), static_cast<int>(display_device::Logger::LogLevel::fatal))));
+#endif
+
+    if (sink) {
+      sink->set_filter(severity >= min_log_level);
+    }
+  }
+
 #ifndef __ANDROID__
   void setup_av_logging(int min_log_level) {
     if (min_log_level >= 1) {

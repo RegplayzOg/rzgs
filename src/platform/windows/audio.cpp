@@ -704,10 +704,11 @@ namespace platf::audio {
       // this device can be either user-configured or
       // the Steam Streaming Speakers we use by default.
       match_fields_list_t match_list;
-      if (config::audio.virtual_sink.empty()) {
+      const auto virtual_sink = config::audio.virtual_sink.copy();
+      if (virtual_sink.empty()) {
         match_list = match_steam_speakers();
       } else {
-        match_list = match_all_fields(from_utf8(config::audio.virtual_sink));
+        match_list = match_all_fields(from_utf8(virtual_sink));
       }
 
       // Search for the virtual audio sink device currently present in the system.
@@ -722,8 +723,8 @@ namespace platf::audio {
           "virtual-"s + formats[1].name + device_id,
           "virtual-"s + formats[2].name + device_id,
         });
-      } else if (!config::audio.virtual_sink.empty()) {
-        BOOST_LOG(warning) << "Couldn't find the specified virtual audio sink " << config::audio.virtual_sink;
+      } else if (!virtual_sink.empty()) {
+        BOOST_LOG(warning) << "Couldn't find the specified virtual audio sink " << virtual_sink;
       }
 
       return sink;

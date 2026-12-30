@@ -42,11 +42,11 @@ namespace http {
 
   std::string unique_id;
   uuid_util::uuid_t uuid;
-  net::net_e origin_web_ui_allowed;
+  std::atomic<net::net_e> origin_web_ui_allowed;
 
   int init() {
     bool clean_slate = config::sunshine.flags[config::flag::FRESH_STATE];
-    origin_web_ui_allowed = net::from_enum_string(config::nvhttp.origin_web_ui_allowed);
+    origin_web_ui_allowed = net::from_enum_string(*config::nvhttp.origin_web_ui_allowed.load());
 
     if (clean_slate) {
       uuid = uuid_util::uuid_t::generate();

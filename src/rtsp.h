@@ -10,6 +10,7 @@
 #include <list>
 
 // local includes
+#include "config.h"
 #include "crypto.h"
 #include "thread_safe.h"
 
@@ -57,6 +58,8 @@ namespace rtsp_stream {
 
     std::list<crypto::command_entry_t> client_do_cmds;
     std::list<crypto::command_entry_t> client_undo_cmds;
+
+    config::use_t config_use;
 
   #ifdef _WIN32
     GUID display_guid{};

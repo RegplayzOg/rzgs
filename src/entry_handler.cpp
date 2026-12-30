@@ -27,6 +27,12 @@ extern "C" {
 using namespace std::literals;
 
 void launch_ui(const std::optional<std::string> &path) {
+#ifdef _WIN32
+  if (platf::open_app(path ? "pair" : "")) {
+    return;
+  }
+#endif
+
   std::string url = std::format("https://localhost:{}", static_cast<int>(net::map_port(confighttp::PORT_HTTPS)));
   if (path) {
     url += *path;

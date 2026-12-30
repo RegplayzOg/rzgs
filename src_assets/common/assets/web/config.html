@@ -89,14 +89,14 @@
 
     <!-- Save and Apply buttons -->
     <div class="alert alert-success my-4" v-if="saved && !restarted">
-      <b>{{ $t('_common.success') }}</b> {{ $t('config.apply_note') }}
+      <b>{{ $t('_common.success') }}</b> <span v-if="restart.length">{{ $t('config.apply_note') }}</span>
     </div>
     <div class="alert alert-success my-4" v-if="restarted">
       <b>{{ $t('_common.success') }}</b> {{ $t('config.restart_note') }}
     </div>
     <div class="mb-3 buttons">
       <button class="btn btn-primary" @click="save">{{ $t('_common.save') }}</button>
-      <button class="btn btn-success mx-2" @click="apply" v-if="saved && !restarted">{{ $t('_common.apply') }}</button>
+      <button class="btn btn-success mx-2" @click="apply" v-if="saved && !restarted && restart.length">{{ $t('_common.apply') }}</button>
     </div>
   </div>
 </body>
@@ -134,6 +134,7 @@
         platform: "",
         saved: false,
         restarted: false,
+        restart: [],
         config: null,
         currentTab: "general",
         vdisplayStatus: "1",
@@ -357,6 +358,7 @@
           delete this.config.platform;
           delete this.config.status;
           delete this.config.version;
+          delete this.config.restart_needed;
 
           this.vdisplayStatus = this.config.vdisplayStatus;
           delete this.config.vdisplayStatus;
@@ -460,13 +462,14 @@
           method: 'POST',
           body: JSON.stringify(config),
         }).then((r) => {
-          if (r.status === 200) {
-            this.saved = true
-            return this.saved
-          }
-          else {
+          if (r.status !== 200) {
             return false
           }
+          return r.json().then((result) => {
+            this.restart = result.restart || [];
+            this.saved = true
+            return this.saved
+          });
         });
       },
       apply() {

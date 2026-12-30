@@ -40,6 +40,7 @@
 #include "zwpad.h"
 
 #ifdef _WIN32
+  #include "platform/windows/files_http.h"
   #include "platform/windows/virtual_display.h"
 #endif
 
@@ -898,14 +899,15 @@ namespace nvhttp {
     pt::ptree tree;
 
     tree.put("root.<xmlattr>.status_code", 200);
-    tree.put("root.hostname", config::nvhttp.sunshine_name);
+    tree.put("root.hostname", config::nvhttp.sunshine_name.copy());
 
     tree.put("root.appversion", VERSION);
     tree.put("root.GfeVersion", GFE_VERSION);
     tree.put("root.uniqueid", http::unique_id);
     tree.put("root.HttpsPort", net::map_port(PORT_HTTPS));
     tree.put("root.ExternalPort", net::map_port(PORT_HTTP));
-    tree.put("root.MaxLumaPixelsHEVC", video::active_hevc_mode > 1 ? "1869449984" : "0");
+    const auto codecs = video::codec_support();
+    tree.put("root.MaxLumaPixelsHEVC", codecs.hevc_mode > 1 ? "1869449984" : "0");
 
     // Only include the MAC address for requests sent from paired clients over HTTPS.
     // For HTTP requests, use a placeholder MAC address that Moonlight knows to ignore.
@@ -916,9 +918,10 @@ namespace nvhttp {
       if (!!(named_cert_p->perm & PERM::server_cmd)) {
         pt::ptree& root_node = tree.get_child("root");
 
-        if (config::sunshine.server_cmds.size() > 0) {
+        const auto server_cmds = config::sunshine.server_cmds.load();
+        if (server_cmds->size() > 0) {
           // Broadcast server_cmds
-          for (const auto& cmd : config::sunshine.server_cmds) {
+          for (const auto& cmd : *server_cmds) {
             pt::ptree cmd_node;
             cmd_node.put_value(cmd.cmd_name);
             root_node.push_back(std::make_pair("ServerCommand", cmd_node));
@@ -959,30 +962,30 @@ namespace nvhttp {
     }
 
     uint32_t codec_mode_flags = SCM_H264;
-    if (video::last_encoder_probe_supported_yuv444_for_codec[0]) {
+    if (codecs.yuv444[0]) {
       codec_mode_flags |= SCM_H264_HIGH8_444;
     }
-    if (video::active_hevc_mode >= 2) {
+    if (codecs.hevc_mode >= 2) {
       codec_mode_flags |= SCM_HEVC;
-      if (video::last_encoder_probe_supported_yuv444_for_codec[1]) {
+      if (codecs.yuv444[1]) {
         codec_mode_flags |= SCM_HEVC_REXT8_444;
       }
     }
-    if (video::active_hevc_mode >= 3) {
+    if (codecs.hevc_mode >= 3) {
       codec_mode_flags |= SCM_HEVC_MAIN10;
-      if (video::last_encoder_probe_supported_yuv444_for_codec[1]) {
+      if (codecs.yuv444[1]) {
         codec_mode_flags |= SCM_HEVC_REXT10_444;
       }
     }
-    if (video::active_av1_mode >= 2) {
+    if (codecs.av1_mode >= 2) {
       codec_mode_flags |= SCM_AV1_MAIN8;
-      if (video::last_encoder_probe_supported_yuv444_for_codec[2]) {
+      if (codecs.yuv444[2]) {
         codec_mode_flags |= SCM_AV1_HIGH8_444;
       }
     }
-    if (video::active_av1_mode >= 3) {
+    if (codecs.av1_mode >= 3) {
       codec_mode_flags |= SCM_AV1_MAIN10;
-      if (video::last_encoder_probe_supported_yuv444_for_codec[2]) {
+      if (codecs.yuv444[2]) {
         codec_mode_flags |= SCM_AV1_HIGH10_444;
       }
     }
@@ -1069,6 +1072,7 @@ namespace nvhttp {
   void applist(resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
 
+    const auto config_use = config::use();
     pt::ptree tree;
 
     auto g = util::fail_guard([&]() {
@@ -1122,7 +1126,7 @@ namespace nvhttp {
 
         pt::ptree app_node;
 
-        app_node.put("IsHdrSupported"s, video::active_hevc_mode == 3 ? 1 : 0);
+        app_node.put("IsHdrSupported"s, video::codec_support().hevc_mode == 3 ? 1 : 0);
         app_node.put("AppTitle"s, app_name);
         app_node.put("UUID", app.uuid);
         app_node.put("IDX", app.idx);
@@ -1151,6 +1155,7 @@ namespace nvhttp {
   void launch(bool &host_audio, resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
 
+    const auto config_use = config::use();
     pt::ptree tree;
     auto g = util::fail_guard([&]() {
       std::ostringstream data;
@@ -1291,6 +1296,8 @@ namespace nvhttp {
 
             return;
           }
+        } else if (no_active_sessions && video::probe_requested()) {
+          video::probe_encoders();
         }
       } else {
         const auto& apps = proc::proc.get_apps();
@@ -1348,6 +1355,7 @@ namespace nvhttp {
   void resume(bool &host_audio, resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
 
+    const auto config_use = config::use();
     pt::ptree tree;
     auto g = util::fail_guard([&]() {
       std::ostringstream data;
@@ -1424,6 +1432,8 @@ namespace nvhttp {
 
         return;
       }
+    } else if (no_active_sessions && video::probe_requested()) {
+      video::probe_encoders();
     }
 
     auto encryption_mode = net::encryption_mode_for_address(request->remote_endpoint().address());
@@ -1459,6 +1469,7 @@ namespace nvhttp {
   void cancel(resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
 
+    const auto config_use = config::use();
     pt::ptree tree;
     auto g = util::fail_guard([&]() {
       std::ostringstream data;
@@ -1495,6 +1506,7 @@ namespace nvhttp {
   void appasset(resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
 
+    const auto config_use = config::use();
     auto fg = util::fail_guard([&]() {
       response->write(SimpleWeb::StatusCode::server_error_internal_server_error);
       response->close_connection_after_response = true;
@@ -1568,6 +1580,17 @@ namespace nvhttp {
     std::string content = platf::get_clipboard();
     response->write(content);
     return;
+  }
+
+  void set_background(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+    auto session = rtsp_stream::find_session(get_verified_cert(request)->uuid);
+    if (!session) {
+      response->write(SimpleWeb::StatusCode::client_error_conflict);
+      return;
+    }
+    stream::session::set_background(*session, get_arg(request->parse_query_string(), "on", "0") == "1"sv);
+    response->write("{}"sv);
   }
 
   void
@@ -1728,6 +1751,21 @@ namespace nvhttp {
     https_server.resource["^/cancel$"]["GET"] = cancel;
     https_server.resource["^/actions/clipboard$"]["GET"] = getClipboard;
     https_server.resource["^/actions/clipboard$"]["POST"] = setClipboard;
+    https_server.resource["^/stream/background$"]["GET"] = set_background;
+
+#ifdef _WIN32
+    files::set_log([](const std::string &text) {
+      BOOST_LOG(warning) << text;
+    });
+    files::start();
+    files::add_routes(https_server, [](req_https_t request) {
+      auto perm = get_verified_cert(request)->perm;
+      auto has = [perm](PERM wanted) {
+        return (perm & wanted) == wanted;
+      };
+      return files::rights_t {has(PERM::file_dwnload), has(PERM::file_upload), has(PERM::launch)};
+    });
+#endif
 
     https_server.config.reuse_address = true;
     https_server.config.address = net::af_to_any_address_string(address_family);
@@ -1768,6 +1806,10 @@ namespace nvhttp {
 
     ssl.join();
     tcp.join();
+
+#ifdef _WIN32
+    files::stop();
+#endif
   }
 
   std::string request_otp(const std::string& passphrase, const std::string& deviceName) {

@@ -8,7 +8,10 @@
  #define BOOST_PROCESS_VERSION 1
 #endif
 // standard includes
+#include <atomic>
 #include <filesystem>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -54,9 +57,9 @@ namespace proc {
 
   proc_t proc;
 
-  int input_only_app_id = -1;
+  std::atomic<int> input_only_app_id = -1;
   std::string input_only_app_id_str;
-  int terminate_app_id = -1;
+  std::atomic<int> terminate_app_id = -1;
   std::string terminate_app_id_str;
 
 #ifdef _WIN32
@@ -76,11 +79,111 @@ namespace proc {
       }
     }
   }
+
+  struct shared_display_t {
+    std::string uuid;
+    std::string name;
+    GUID guid;
+  };
+
+  static std::mutex shared_display_mutex;
+  static std::wstring shared_display_device;
+  static std::atomic<bool> shared_display_stop {false};
+
+  static std::optional<shared_display_t> shared_display() {
+    const auto &value = config::video.shared_virtual_display;
+    const auto comma = value.find(',');
+    if (comma != 36 || comma + 1 >= value.size()) {
+      if (!value.empty()) {
+        BOOST_LOG(error) << "shared_virtual_display must look like <uuid>,<name>"sv;
+      }
+      return std::nullopt;
+    }
+
+    shared_display_t display {value.substr(0, comma), value.substr(comma + 1), {}};
+    const auto uuid = uuid_util::uuid_t::parse(display.uuid);
+    memcpy(&display.guid, &uuid, sizeof(GUID));
+    return display;
+  }
+
+  static bool hold_shared_display(const shared_display_t &display) {
+    std::string adapter_name;
+    std::string fallback_mode;
+    {
+      const auto config_use = config::use();
+      adapter_name = config::video.adapter_name;
+      fallback_mode = config::video.fallback_mode;
+    }
+
+    std::lock_guard lock {shared_display_mutex};
+    if (shared_display_stop) {
+      return true;
+    }
+
+    if (vDisplayDriverStatus != VDISPLAY::DRIVER_STATUS::OK) {
+      initVDisplayDriver();
+      if (vDisplayDriverStatus != VDISPLAY::DRIVER_STATUS::OK) {
+        return false;
+      }
+    }
+
+    platf::syncThreadDesktop();
+
+    if (shared_display_device.empty() || !VDISPLAY::isDisplayActive(shared_display_device.c_str())) {
+      if (!adapter_name.empty()) {
+        VDISPLAY::setRenderAdapterByName(platf::from_utf8(adapter_name));
+      }
+
+      int width = 1920;
+      int height = 1080;
+      int fps = 60;
+      sscanf(fallback_mode.c_str(), "%dx%dx%d", &width, &height, &fps);
+
+      shared_display_device = VDISPLAY::createVirtualDisplay(display.uuid.c_str(), display.name.c_str(), width, height, fps * 1000, display.guid);
+      if (shared_display_device.empty()) {
+        BOOST_LOG(warning) << "Couldn't bring up the shared virtual display ["sv << display.name << ']';
+        return false;
+      }
+      BOOST_LOG(info) << "Shared virtual display ["sv << display.name << "] is up at "sv << platf::to_utf8(shared_display_device);
+    }
+
+    return VDISPLAY::makeOnlyDisplay(shared_display_device.c_str());
+  }
+
+  void keep_shared_display() {
+    auto display = shared_display();
+    if (!display) {
+      return;
+    }
+
+    bool held = hold_shared_display(*display);
+    BOOST_LOG(info) << "Shared virtual display is "sv << (held ? "the only active display"sv : "not ready yet, retrying"sv);
+
+    std::thread([display = std::move(*display), held]() mutable {
+      while (!shared_display_stop) {
+        std::this_thread::sleep_for(held ? 5s : 20s);
+        if (shared_display_stop) {
+          return;
+        }
+        const bool now_held = hold_shared_display(display);
+        if (now_held != held) {
+          BOOST_LOG(info) << "Shared virtual display is "sv << (now_held ? "the only active display"sv : "not the only active display, retrying"sv);
+        }
+        held = now_held;
+      }
+    }).detach();
+  }
 #endif
 
   class deinit_t: public platf::deinit_t {
   public:
     ~deinit_t() {
+#ifdef _WIN32
+      {
+        std::lock_guard lock {shared_display_mutex};
+        shared_display_stop = true;
+      }
+#endif
       proc.terminate();
     }
   };
@@ -176,6 +279,8 @@ namespace proc {
   }
 
   int proc_t::execute(const ctx_t& app, std::shared_ptr<rtsp_stream::launch_session_t> launch_session) {
+    const auto config_use = config::use();
+
     if (_app_id == input_only_app_id) {
       terminate(false, false);
       std::this_thread::sleep_for(1s);
@@ -214,22 +319,19 @@ namespace proc {
     launch_session->width = render_width;
     launch_session->height = render_height;
 
-    this->initial_display = config::video.output_name;
     // Executed when returning from function
     auto fg = util::fail_guard([&]() {
       // Restore to user defined output name
-      config::video.output_name = this->initial_display;
+      config::override_output_name(std::nullopt);
       terminate();
       display_device::revert_configuration();
     });
 
     if (!app.gamepad.empty()) {
-      _saved_input_config = std::make_shared<config::input_t>(config::input);
       if (app.gamepad == "disabled") {
-        config::input.controller = false;
+        config::override_controller(false, std::nullopt);
       } else {
-        config::input.controller = true;
-        config::input.gamepad = app.gamepad;
+        config::override_controller(true, app.gamepad);
       }
     }
 
@@ -240,6 +342,10 @@ namespace proc {
       || _app.virtual_display            // App is configured to use virtual display
       || !video::allow_encoder_probing() // No active display presents
     ) {
+      std::lock_guard shared_display_lock {shared_display_mutex};
+      const auto shared = shared_display();
+      bool uses_shared_display = false;
+
       if (vDisplayDriverStatus != VDISPLAY::DRIVER_STATUS::OK) {
         // Try init driver again
         initVDisplayDriver();
@@ -270,6 +376,11 @@ namespace proc {
             device_uuid_str = _app.uuid;
             device_uuid = uuid_util::uuid_t::parse(_app.uuid);
           }
+        } else if (shared) {
+          uses_shared_display = true;
+          device_name = shared->name;
+          device_uuid_str = shared->uuid;
+          device_uuid = uuid_util::uuid_t::parse(shared->uuid);
         } else {
           device_name = launch_session->device_name;
           device_uuid_str = launch_session->unique_id;
@@ -308,6 +419,32 @@ namespace proc {
           if (launch_session->width && launch_session->height && launch_session->fps) {
             // Apply display settings
             VDISPLAY::changeDisplaySettings(vdisplayName.c_str(), render_width, render_height, target_fps);
+
+            DEVMODEW current_mode {};
+            if (uses_shared_display && VDISPLAY::getDeviceSettings(vdisplayName.c_str(), current_mode) &&
+                (current_mode.dmPelsWidth != render_width || current_mode.dmPelsHeight != render_height ||
+                 std::abs((int) current_mode.dmDisplayFrequency * 1000 - target_fps) > 1500)) {
+              BOOST_LOG(info) << "Rebuilding the shared virtual display for "sv << render_width << 'x' << render_height << " at "sv << target_fps / 1000 << "Hz"sv;
+              VDISPLAY::removeVirtualDisplay(launch_session->display_guid);
+              std::this_thread::sleep_for(500ms);
+              auto rebuilt_name = VDISPLAY::createVirtualDisplay(device_uuid_str.c_str(), device_name.c_str(), render_width, render_height, target_fps, launch_session->display_guid);
+              if (!rebuilt_name.empty()) {
+                vdisplayName = rebuilt_name;
+                VDISPLAY::changeDisplaySettings(vdisplayName.c_str(), render_width, render_height, target_fps);
+              }
+            }
+          }
+
+          if (uses_shared_display) {
+            shared_display_device = vdisplayName;
+          }
+
+          if (uses_shared_display || config::video.dd.configuration_option == config::video_t::dd_t::config_option_e::ensure_only_display) {
+            if (VDISPLAY::makeOnlyDisplay(vdisplayName.c_str())) {
+              BOOST_LOG(info) << "Virtual display is the only active display"sv;
+            } else {
+              BOOST_LOG(warning) << "Couldn't turn off the other displays"sv;
+            }
           }
 
           // Check the ISOLATED DISPLAY configuration setting and rearrange the displays
@@ -324,7 +461,7 @@ namespace proc {
           // So we always set output_name to the newly created virtual display as a workaround for
           // empty name when probing graphics cards.
 
-          config::video.output_name = display_device::map_display_name(this->display_name);
+          config::override_output_name(display_device::map_display_name(this->display_name));
         } else {
           BOOST_LOG(warning) << "Virtual Display creation failed, or cannot get created display name in time!";
         }
@@ -496,7 +633,8 @@ namespace proc {
     _app_launch_time = std::chrono::steady_clock::now();
 
   #ifdef _WIN32
-    auto resetHDRThread = std::thread([this, enable_hdr = launch_session->enable_hdr]{
+    const bool automatic_hdr = config::video.dd.hdr_option == config::video_t::dd_t::hdr_option_e::automatic;
+    auto resetHDRThread = std::thread([this, automatic_hdr, enable_hdr = launch_session->enable_hdr]{
       // Windows doesn't seem to be able to set HDR correctly when a display is just connected / changed resolution,
       // so we have tooggle HDR for the virtual display manually after a delay.
       auto retryInterval = 200ms;
@@ -525,7 +663,7 @@ namespace proc {
 
       initial_hdr = VDISPLAY::getDisplayHDRByName(currentDisplayW.c_str());
 
-      if (config::video.dd.hdr_option == config::video_t::dd_t::hdr_option_e::automatic) {
+      if (automatic_hdr) {
         mode_changed_display = currentDisplay;
 
         // Try turn off HDR whatever
@@ -704,6 +842,8 @@ namespace proc {
   }
 
   void proc_t::terminate(bool immediate, bool needs_refresh) {
+    const auto config_use = config::use();
+
     std::error_code ec;
     placebo = false;
 
@@ -758,7 +898,10 @@ namespace proc {
 
     bool used_virtual_display = vDisplayDriverStatus == VDISPLAY::DRIVER_STATUS::OK && _launch_session && _launch_session->virtual_display;
     if (used_virtual_display) {
-      if (VDISPLAY::removeVirtualDisplay(_launch_session->display_guid)) {
+      const auto shared = shared_display();
+      if (shared && IsEqualGUID(shared->guid, _launch_session->display_guid)) {
+        BOOST_LOG(info) << "Keeping the shared virtual display on"sv;
+      } else if (VDISPLAY::removeVirtualDisplay(_launch_session->display_guid)) {
         BOOST_LOG(info) << "Virtual Display removed successfully";
       } else if (this->virtual_display) {
         BOOST_LOG(warning) << "Virtual Display remove failed";
@@ -785,29 +928,17 @@ namespace proc {
 #endif
     }
 
-    // Load the configured output_name first
-    // to prevent the value being write to empty when the initial terminate happens
-    if (!has_run && initial_display.empty()) {
-      initial_display = config::video.output_name;
-    } else {
-      // Restore output name to its original value
-      config::video.output_name = initial_display;
-    }
+    config::override_output_name(std::nullopt);
+    config::override_controller(std::nullopt, std::nullopt);
 
     _app_id = -1;
     _app_name.clear();
     _app = {};
     display_name.clear();
-    initial_display.clear();
     mode_changed_display.clear();
     _launch_session.reset();
     virtual_display = false;
     allow_client_commands = false;
-
-    if (_saved_input_config) {
-      config::input = *_saved_input_config;
-      _saved_input_config.reset();
-    }
 
     if (needs_refresh) {
       refresh(config::stream.file_apps, false);
@@ -1562,7 +1693,15 @@ namespace proc {
     };
   }
 
+  void refresh_apps() {
+    if (auto parsed = proc::parse(config::stream.file_apps)) {
+      proc.get_apps() = std::move(parsed->get_apps());
+    }
+  }
+
   void refresh(const std::string &file_name, bool needs_terminate) {
+    const auto config_use = config::use();
+
     if (needs_terminate) {
       proc.terminate(false, false);
     }

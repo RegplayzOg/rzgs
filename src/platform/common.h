@@ -290,6 +290,8 @@ namespace platf {
     std::int16_t lsY;
     std::int16_t rsX;
     std::int16_t rsY;
+
+    bool operator==(const gamepad_state_t &) const = default;
   };
 
   struct gamepad_id_t {
@@ -537,6 +539,7 @@ namespace platf {
     // Offsets for when streaming a specific monitor. By default, they are 0.
     int offset_x, offset_y;
     int env_width, env_height;
+    int refresh_rate = 0;
 
     int width, height;
 
@@ -731,6 +734,10 @@ namespace platf {
    */
   void open_url(const std::string &url);
 
+#ifdef _WIN32
+  bool open_app(const std::string &argument);
+#endif
+
   /**
    * @brief Attempt to gracefully terminate a process group.
    * @param native_handle The native handle of the process group.
@@ -827,7 +834,7 @@ namespace platf {
    */
   platform_caps::caps_t get_capabilities();
 
-#define SERVICE_NAME "Apollo"
+#define SERVICE_NAME "rzgs"
 #define SERVICE_TYPE "_nvstream._tcp"
 
   namespace publish {

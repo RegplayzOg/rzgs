@@ -4,11 +4,15 @@
  */
 // standard includes
 #include <algorithm>
+#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <mutex>
+#include <set>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 
@@ -516,6 +520,7 @@ namespace config {
     "1920x1080x60",  // fallback_mode
     false, // isolated Display
     false, // ignore_encoder_probe_failure
+    {},
   };
 
   audio_t audio {
@@ -528,7 +533,7 @@ namespace config {
   };
 
   stream_t stream {
-    10s,  // ping_timeout
+    std::chrono::milliseconds {10s},  // ping_timeout
 
     APPS_JSON_PATH,
 
@@ -550,7 +555,7 @@ namespace config {
   };
 
   input_t input {
-    {
+    std::unordered_map<int, int> {
       {0x10, 0xA0},
       {0x11, 0xA2},
       {0x12, 0xA4},
@@ -559,7 +564,7 @@ namespace config {
     500ms,  // key_repeat_delay
     std::chrono::duration<double> {1 / 24.9},  // key_repeat_period
 
-    {
+    std::string {
       platf::supported_gamepads(nullptr).front().name.data(),
       platf::supported_gamepads(nullptr).front().name.size(),
     },  // Default gamepad
@@ -601,7 +606,26 @@ namespace config {
     {},  // prep commands
     {},  // state commands
     {},  // server commands
+    false,
   };
+
+  namespace {
+    struct bundle_t {
+      video_t video;
+      audio_t audio;
+      stream_t stream;
+      nvhttp_t nvhttp;
+      input_t input;
+      sunshine_t sunshine;
+
+      std::unordered_map<int, int> keybindings;
+      bool rightalt_to_win = false;
+      bool upnp = false;
+      std::string credentials_key;
+    };
+
+    const bundle_t defaults {video, audio, stream, nvhttp, input, sunshine, input.keybindings.copy()};
+  }
 
   bool endline(char ch) {
     return ch == '\r' || ch == '\n';
@@ -745,7 +769,19 @@ namespace config {
     }
   }
 
-  void path_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, fs::path &input) {
+  void string_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, shared_t<std::string> &input) {
+    auto value = input.copy();
+    string_f(vars, name, value);
+    input = std::move(value);
+  }
+
+  void string_restricted_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, shared_t<std::string> &input, const std::vector<::std::string_view> &allowed_vals) {
+    auto value = input.copy();
+    string_restricted_f(vars, name, value, allowed_vals);
+    input = std::move(value);
+  }
+
+  void path_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, fs::path &input, bool create) {
     // appdata needs to be retrieved once only
     static auto appdata = platf::appdata();
 
@@ -764,15 +800,15 @@ namespace config {
     dir.remove_filename();
 
     // Ensure the directories exists
-    if (!fs::exists(dir)) {
+    if (create && !fs::exists(dir)) {
       fs::create_directories(dir);
     }
   }
 
-  void path_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, std::string &input) {
+  void path_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, std::string &input, bool create) {
     fs::path temp = input;
 
-    path_f(vars, name, temp);
+    path_f(vars, name, temp, create);
 
     input = temp.string();
   }
@@ -854,6 +890,12 @@ namespace config {
     }
   }
 
+  void int_between_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, live_t<int> &input, const std::pair<int, int> &range) {
+    int value = input;
+    int_between_f(vars, name, value, range);
+    input = value;
+  }
+
   bool to_bool(std::string &boolean) {
     std::for_each(std::begin(boolean), std::end(boolean), [](char ch) {
       return (char) std::tolower(ch);
@@ -876,6 +918,12 @@ namespace config {
     }
 
     input = to_bool(tmp);
+  }
+
+  void bool_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, live_t<bool> &input) {
+    bool value = input;
+    bool_f(vars, name, value);
+    input = value;
   }
 
   void double_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, double &input) {
@@ -960,19 +1008,23 @@ namespace config {
     // We need to add a wrapping object to make it valid JSON, otherwise ptree cannot parse it.
     jsonStream << "{\"prep_cmd\":" << string << "}";
 
-    boost::property_tree::ptree jsonTree;
-    boost::property_tree::read_json(jsonStream, jsonTree);
+    try {
+      boost::property_tree::ptree jsonTree;
+      boost::property_tree::read_json(jsonStream, jsonTree);
 
-    for (auto &[_, prep_cmd] : jsonTree.get_child("prep_cmd"s)) {
-      auto do_cmd = prep_cmd.get_optional<std::string>("do"s);
-      auto undo_cmd = prep_cmd.get_optional<std::string>("undo"s);
-      auto elevated = prep_cmd.get_optional<bool>("elevated"s);
+      for (auto &[_, prep_cmd] : jsonTree.get_child("prep_cmd"s)) {
+        auto do_cmd = prep_cmd.get_optional<std::string>("do"s);
+        auto undo_cmd = prep_cmd.get_optional<std::string>("undo"s);
+        auto elevated = prep_cmd.get_optional<bool>("elevated"s);
 
-      input.emplace_back(do_cmd.value_or(""), undo_cmd.value_or(""), elevated.value_or(false));
+        input.emplace_back(do_cmd.value_or(""), undo_cmd.value_or(""), elevated.value_or(false));
+      }
+    } catch (const boost::property_tree::ptree_error &err) {
+      BOOST_LOG(warning) << "config: Ignoring "sv << name << ": "sv << err.what();
     }
   }
 
-  void list_server_cmd_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, std::vector<server_cmd_t> &input) {
+  void list_server_cmd_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, shared_t<std::vector<server_cmd_t>> &input) {
     std::string string;
     string_f(vars, name, string);
 
@@ -986,15 +1038,21 @@ namespace config {
     // We need to add a wrapping object to make it valid JSON, otherwise ptree cannot parse it.
     jsonStream << "{\"server_cmd\":" << string << "}";
 
-    boost::property_tree::ptree jsonTree;
-    boost::property_tree::read_json(jsonStream, jsonTree);
+    try {
+      boost::property_tree::ptree jsonTree;
+      boost::property_tree::read_json(jsonStream, jsonTree);
 
-    for (auto &[_, prep_cmd] : jsonTree.get_child("server_cmd"s)) {
-      auto cmd_name = prep_cmd.get_optional<std::string>("name"s);
-      auto cmd_val = prep_cmd.get_optional<std::string>("cmd"s);
-      auto elevated = prep_cmd.get_optional<bool>("elevated"s);
+      std::vector<server_cmd_t> commands;
+      for (auto &[_, prep_cmd] : jsonTree.get_child("server_cmd"s)) {
+        auto cmd_name = prep_cmd.get_optional<std::string>("name"s);
+        auto cmd_val = prep_cmd.get_optional<std::string>("cmd"s);
+        auto elevated = prep_cmd.get_optional<bool>("elevated"s);
 
-      input.emplace_back(cmd_name.value_or(""), cmd_val.value_or(""), elevated.value_or(false));
+        commands.emplace_back(cmd_name.value_or(""), cmd_val.value_or(""), elevated.value_or(false));
+      }
+      input = std::move(commands);
+    } catch (const boost::property_tree::ptree_error &err) {
+      BOOST_LOG(warning) << "config: Ignoring "sv << name << ": "sv << err.what();
     }
   }
 
@@ -1050,21 +1108,21 @@ namespace config {
     }
   }
 
-  int apply_flags(const char *line) {
+  int apply_flags(const char *line, std::bitset<flag::FLAG_SIZE> &flags) {
     int ret = 0;
     while (*line != '\0') {
       switch (*line) {
         case '0':
-          config::sunshine.flags[config::flag::PIN_STDIN].flip();
+          flags[config::flag::PIN_STDIN].flip();
           break;
         case '1':
-          config::sunshine.flags[config::flag::FRESH_STATE].flip();
+          flags[config::flag::FRESH_STATE].flip();
           break;
         case '2':
-          config::sunshine.flags[config::flag::FORCE_VIDEO_HEADER_REPLACE].flip();
+          flags[config::flag::FORCE_VIDEO_HEADER_REPLACE].flip();
           break;
         case 'p':
-          config::sunshine.flags[config::flag::UPNP].flip();
+          flags[config::flag::UPNP].flip();
           break;
         default:
           BOOST_LOG(warning) << "config: Unrecognized flag: ["sv << *line << ']' << std::endl;
@@ -1078,31 +1136,33 @@ namespace config {
   }
 
   std::vector<::std::string_view> &get_supported_gamepad_options() {
-    const auto options = platf::supported_gamepads(nullptr);
-    static std::vector<::std::string_view> opts {};
-    opts.reserve(options.size());
-    for (auto &opt : options) {
-      opts.emplace_back(opt.name);
-    }
+    static const std::vector<std::string> names = [] {
+      std::vector<std::string> list;
+      for (const auto &option : platf::supported_gamepads(nullptr)) {
+        list.emplace_back(option.name);
+      }
+      return list;
+    }();
+    static std::vector<::std::string_view> opts {std::begin(names), std::end(names)};
     return opts;
   }
 
-  void apply_config(std::unordered_map<std::string, std::string> &&vars) {
-#ifndef __ANDROID__
-    // TODO: Android can possibly support this
-    if (!fs::exists(stream.file_apps.c_str())) {
-      fs::copy_file(SUNSHINE_ASSETS_DIR "/apps.json", stream.file_apps);
+  void combine_keys(bundle_t &target) {
+    auto bindings = target.keybindings;
+    if (target.rightalt_to_win) {
+      bindings.emplace(0xA5, 0x5B);
     }
-#endif
+    target.input.keybindings = std::move(bindings);
+    target.sunshine.upnp = target.sunshine.flags[flag::UPNP] != target.upnp;
+  }
 
-    for (auto &[name, val] : vars) {
-    #ifdef _WIN32
-      BOOST_LOG(info) << "config: ["sv << name << "] -- ["sv << utf8ToAcp(val) << ']';
-    #else
-      BOOST_LOG(info) << "config: ["sv << name << "] -- ["sv << val << ']';
-    #endif
-      modified_config_settings[name] = val;
-    }
+  void apply_config(std::unordered_map<std::string, std::string> &vars, bundle_t &target, bool create_folders) {
+    auto &video = target.video;
+    auto &audio = target.audio;
+    auto &stream = target.stream;
+    auto &nvhttp = target.nvhttp;
+    auto &input = target.input;
+    auto &sunshine = target.sunshine;
 
     bool_f(vars, "headless_mode", video.headless_mode);
     bool_f(vars, "limit_framerate", video.limit_framerate);
@@ -1196,7 +1256,11 @@ namespace config {
       }
     }
     bool_f(vars, "dd_config_revert_on_disconnect", video.dd.config_revert_on_disconnect);
-    generic_f(vars, "dd_mode_remapping", video.dd.mode_remapping, dd::mode_remapping_from_view);
+    try {
+      generic_f(vars, "dd_mode_remapping", video.dd.mode_remapping, dd::mode_remapping_from_view);
+    } catch (const boost::property_tree::ptree_error &err) {
+      BOOST_LOG(warning) << "config: Ignoring dd_mode_remapping: "sv << err.what();
+    }
     {
       int value = 0;
       int_between_f(vars, "dd_wa_hdr_toggle_delay", value, {0, 3000});
@@ -1208,22 +1272,28 @@ namespace config {
 
     string_f(vars, "fallback_mode", video.fallback_mode);
     bool_f(vars, "isolated_virtual_display_option", video.isolated_virtual_display_option);
+    string_f(vars, "shared_virtual_display", video.shared_virtual_display);
     bool_f(vars, "ignore_encoder_probe_failure", video.ignore_encoder_probe_failure);
 
-    path_f(vars, "pkey", nvhttp.pkey);
-    path_f(vars, "cert", nvhttp.cert);
+    path_f(vars, "pkey", nvhttp.pkey, create_folders);
+    path_f(vars, "cert", nvhttp.cert, create_folders);
     string_f(vars, "sunshine_name", nvhttp.sunshine_name);
-    path_f(vars, "log_path", config::sunshine.log_file);
-    path_f(vars, "file_state", nvhttp.file_state);
+    path_f(vars, "log_path", sunshine.log_file, create_folders);
+    path_f(vars, "file_state", nvhttp.file_state, create_folders);
 
     // Must be run after "file_state"
-    config::sunshine.credentials_file = config::nvhttp.file_state;
-    path_f(vars, "credentials_file", config::sunshine.credentials_file);
+    const auto own_credentials = vars.find("credentials_file"s);
+    const bool has_own_credentials = own_credentials != std::end(vars) && !own_credentials->second.empty();
+    sunshine.credentials_file = nvhttp.file_state;
+    path_f(vars, "credentials_file", sunshine.credentials_file, create_folders);
+    if (has_own_credentials) {
+      target.credentials_key = sunshine.credentials_file;
+    }
 
     string_f(vars, "external_ip", nvhttp.external_ip);
-    list_prep_cmd_f(vars, "global_prep_cmd", config::sunshine.prep_cmds);
-    list_prep_cmd_f(vars, "global_state_cmd", config::sunshine.state_cmds);
-    list_server_cmd_f(vars, "server_cmd", config::sunshine.server_cmds);
+    list_prep_cmd_f(vars, "global_prep_cmd", sunshine.prep_cmds);
+    list_prep_cmd_f(vars, "global_state_cmd", sunshine.state_cmds);
+    list_server_cmd_f(vars, "server_cmd", sunshine.server_cmds);
 
     string_f(vars, "audio_sink", audio.sink);
     string_f(vars, "virtual_sink", audio.virtual_sink);
@@ -1243,19 +1313,14 @@ namespace config {
     int_between_f(vars, "lan_encryption_mode", stream.lan_encryption_mode, {0, 2});
     int_between_f(vars, "wan_encryption_mode", stream.wan_encryption_mode, {0, 2});
 
-    path_f(vars, "file_apps", stream.file_apps);
+    path_f(vars, "file_apps", stream.file_apps, create_folders);
     int_between_f(vars, "fec_percentage", stream.fec_percentage, {1, 255});
 
-    map_int_int_f(vars, "keybindings"s, input.keybindings);
+    map_int_int_f(vars, "keybindings"s, target.keybindings);
 
     // This config option will only be used by the UI
     // When editing in the config file itself, use "keybindings"
-    bool map_rightalt_to_win = false;
-    bool_f(vars, "key_rightalt_to_key_win", map_rightalt_to_win);
-
-    if (map_rightalt_to_win) {
-      input.keybindings.emplace(0xA5, 0x5B);
-    }
+    bool_f(vars, "key_rightalt_to_key_win", target.rightalt_to_win);
 
     to = std::numeric_limits<int>::min();
     int_f(vars, "back_button_timeout", to);
@@ -1268,7 +1333,7 @@ namespace config {
     double_between_f(vars, "key_repeat_frequency", repeat_frequency, {0, std::numeric_limits<double>::max()});
 
     if (repeat_frequency > 0) {
-      config::input.key_repeat_period = std::chrono::duration<double> {1 / repeat_frequency};
+      input.key_repeat_period = std::chrono::duration<double> {1 / repeat_frequency};
     }
 
     to = -1;
@@ -1308,14 +1373,9 @@ namespace config {
 
     string_restricted_f(vars, "address_family", sunshine.address_family, {"ipv4"sv, "both"sv});
 
-    bool upnp = false;
-    bool_f(vars, "upnp"s, upnp);
+    bool_f(vars, "upnp"s, target.upnp);
 
-    if (upnp) {
-      config::sunshine.flags[config::flag::UPNP].flip();
-    }
-
-    string_restricted_f(vars, "locale", config::sunshine.locale, {
+    string_restricted_f(vars, "locale", sunshine.locale, {
                                                                    "bg"sv,  // Bulgarian
                                                                    "cs"sv,  // Czech
                                                                    "de"sv,  // German
@@ -1369,23 +1429,570 @@ namespace config {
 
     auto it = vars.find("flags"s);
     if (it != std::end(vars)) {
-      apply_flags(it->second.c_str());
+      apply_flags(it->second.c_str(), sunshine.flags);
 
       vars.erase(it);
     }
 
-    if (sunshine.min_log_level <= 3) {
-      for (auto &[var, _] : vars) {
-        std::cout << "Warning: Unrecognized configurable option ["sv << var << ']' << std::endl;
+    combine_keys(target);
+  }
+
+  namespace {
+    struct active_t {
+      video_t &video;
+      audio_t &audio;
+      stream_t &stream;
+      nvhttp_t &nvhttp;
+      input_t &input;
+      sunshine_t &sunshine;
+
+      std::unordered_map<int, int> &keybindings;
+      bool &rightalt_to_win;
+      bool &upnp;
+      std::string &credentials_key;
+    };
+
+    struct setting_t {
+      std::string_view key;
+      group_e group;
+      bool (*same)(const bundle_t &, const bundle_t &);
+      void (*keep)(bundle_t &, const bundle_t &);
+      void (*publish)(active_t &, const bundle_t &);
+    };
+
+    template<class T>
+    bool equal(const T &left, const T &right) {
+      return left == right;
+    }
+
+    template<class T>
+    bool equal(const live_t<T> &left, const live_t<T> &right) {
+      return left.load() == right.load();
+    }
+
+    template<class T>
+    bool equal(const shared_t<T> &left, const shared_t<T> &right) {
+      return *left.load() == *right.load();
+    }
+
+    template<class... T, std::size_t... I>
+    bool all_equal(const std::tuple<T...> &left, const std::tuple<T...> &right, std::index_sequence<I...>) {
+      return (equal(std::get<I>(left), std::get<I>(right)) && ...);
+    }
+
+    template<auto Fields>
+    consteval setting_t setting(std::string_view key, group_e group) {
+      return {
+        key,
+        group,
+        [](const bundle_t &left, const bundle_t &right) {
+          const auto fields = Fields(left);
+          return all_equal(fields, Fields(right), std::make_index_sequence<std::tuple_size_v<decltype(fields)>> {});
+        },
+        [](bundle_t &to, const bundle_t &from) {
+          Fields(to) = Fields(from);
+        },
+        [](active_t &to, const bundle_t &from) {
+          Fields(to) = Fields(from);
+        },
+      };
+    }
+
+#define SETTING(key, group, ...) \
+  setting<[](auto &c) { \
+    return std::tie(__VA_ARGS__); \
+  }>(key, group_e::group)
+
+#ifdef _WIN32
+  #define TRAY_SETTING(key, field) SETTING(key, live, field)
+#else
+  #define TRAY_SETTING(key, field) SETTING(key, restart, field)
+#endif
+
+    constexpr setting_t settings[] {
+      SETTING("headless_mode", next, c.video.headless_mode),
+      SETTING("limit_framerate", next, c.video.limit_framerate),
+      SETTING("double_refreshrate", next, c.video.double_refreshrate),
+      SETTING("qp", next, c.video.qp),
+      SETTING("hevc_mode", next, c.video.hevc_mode),
+      SETTING("av1_mode", next, c.video.av1_mode),
+      SETTING("min_threads", next, c.video.min_threads),
+      SETTING("sw_preset", next, c.video.sw.sw_preset, c.video.sw.svtav1_preset),
+      SETTING("sw_tune", next, c.video.sw.sw_tune),
+      SETTING("nvenc_preset", next, c.video.nv.quality_preset, c.video.nv_legacy.preset),
+      SETTING("nvenc_vbv_increase", next, c.video.nv.vbv_percentage_increase, c.video.nv_legacy.vbv_percentage_increase),
+      SETTING("nvenc_spatial_aq", next, c.video.nv.adaptive_quantization, c.video.nv_legacy.aq),
+      SETTING("nvenc_twopass", next, c.video.nv.two_pass, c.video.nv_legacy.multipass),
+      SETTING("nvenc_h264_cavlc", next, c.video.nv.h264_cavlc, c.video.nv_legacy.h264_coder),
+      SETTING("nvenc_intra_refresh", next, c.video.nv.intra_refresh),
+      SETTING("nvenc_realtime_hags", next, c.video.nv_realtime_hags),
+      SETTING("nvenc_opengl_vulkan_on_dxgi", next, c.video.nv_opengl_vulkan_on_dxgi),
+      SETTING("nvenc_latency_over_power", restart, c.video.nv_sunshine_high_power_mode),
+      SETTING("qsv_preset", next, c.video.qsv.qsv_preset),
+      SETTING("qsv_coder", next, c.video.qsv.qsv_cavlc),
+      SETTING("qsv_slow_hevc", next, c.video.qsv.qsv_slow_hevc),
+      SETTING("amd_quality", next, c.video.amd.amd_quality_h264, c.video.amd.amd_quality_hevc, c.video.amd.amd_quality_av1),
+      SETTING("amd_rc", next, c.video.amd.amd_rc_h264, c.video.amd.amd_rc_hevc, c.video.amd.amd_rc_av1),
+      SETTING("amd_coder", next, c.video.amd.amd_coder),
+      SETTING("amd_usage", next, c.video.amd.amd_usage_h264, c.video.amd.amd_usage_hevc, c.video.amd.amd_usage_av1),
+      SETTING("amd_preanalysis", next, c.video.amd.amd_preanalysis),
+      SETTING("amd_vbaq", next, c.video.amd.amd_vbaq),
+      SETTING("amd_enforce_hrd", next, c.video.amd.amd_enforce_hrd),
+      SETTING("vt_coder", next, c.video.vt.vt_coder),
+      SETTING("vt_software", next, c.video.vt.vt_allow_sw, c.video.vt.vt_require_sw),
+      SETTING("vt_realtime", next, c.video.vt.vt_realtime),
+      SETTING("vaapi_strict_rc_buffer", next, c.video.vaapi.strict_rc_buffer),
+      SETTING("capture", next, c.video.capture),
+      SETTING("encoder", next, c.video.encoder),
+      SETTING("adapter_name", next, c.video.adapter_name),
+      SETTING("output_name", next, c.video.output_name),
+      SETTING("dd_configuration_option", next, c.video.dd.configuration_option),
+      SETTING("dd_resolution_option", next, c.video.dd.resolution_option),
+      SETTING("dd_manual_resolution", next, c.video.dd.manual_resolution),
+      SETTING("dd_refresh_rate_option", next, c.video.dd.refresh_rate_option),
+      SETTING("dd_manual_refresh_rate", next, c.video.dd.manual_refresh_rate),
+      SETTING("dd_hdr_option", next, c.video.dd.hdr_option),
+      SETTING("dd_config_revert_delay", next, c.video.dd.config_revert_delay),
+      SETTING("dd_config_revert_on_disconnect", next, c.video.dd.config_revert_on_disconnect),
+      SETTING("dd_mode_remapping", next, c.video.dd.mode_remapping),
+      SETTING("dd_wa_hdr_toggle_delay", restart, c.video.dd.wa.hdr_toggle_delay),
+      SETTING("max_bitrate", next, c.video.max_bitrate),
+      SETTING("minimum_fps_target", next, c.video.minimum_fps_target),
+      SETTING("fallback_mode", next, c.video.fallback_mode),
+      SETTING("isolated_virtual_display_option", next, c.video.isolated_virtual_display_option),
+      SETTING("shared_virtual_display", restart, c.video.shared_virtual_display),
+      SETTING("ignore_encoder_probe_failure", next, c.video.ignore_encoder_probe_failure),
+
+      SETTING("pkey", restart, c.nvhttp.pkey),
+      SETTING("cert", restart, c.nvhttp.cert),
+      SETTING("sunshine_name", live, c.nvhttp.sunshine_name),
+      SETTING("log_path", restart, c.sunshine.log_file),
+      SETTING("file_state", restart, c.nvhttp.file_state),
+      SETTING("credentials_file", restart, c.credentials_key),
+      SETTING("external_ip", live, c.nvhttp.external_ip),
+      SETTING("origin_web_ui_allowed", live, c.nvhttp.origin_web_ui_allowed),
+
+      SETTING("global_prep_cmd", next, c.sunshine.prep_cmds),
+      SETTING("global_state_cmd", next, c.sunshine.state_cmds),
+      SETTING("server_cmd", next, c.sunshine.server_cmds),
+
+      SETTING("audio_sink", next, c.audio.sink),
+      SETTING("virtual_sink", next, c.audio.virtual_sink),
+      SETTING("stream_audio", next, c.audio.stream),
+      SETTING("install_steam_audio_drivers", next, c.audio.install_steam_drivers),
+      SETTING("keep_sink_default", next, c.audio.keep_default),
+      SETTING("auto_capture_sink", live, c.audio.auto_capture),
+
+      SETTING("ping_timeout", live, c.stream.ping_timeout),
+      SETTING("lan_encryption_mode", next, c.stream.lan_encryption_mode),
+      SETTING("wan_encryption_mode", next, c.stream.wan_encryption_mode),
+      SETTING("file_apps", restart, c.stream.file_apps),
+      SETTING("fec_percentage", live, c.stream.fec_percentage),
+
+      SETTING("keybindings", live, c.keybindings),
+      SETTING("key_rightalt_to_key_win", live, c.rightalt_to_win),
+      SETTING("back_button_timeout", live, c.input.back_button_timeout),
+      SETTING("key_repeat_frequency", live, c.input.key_repeat_period),
+      SETTING("key_repeat_delay", live, c.input.key_repeat_delay),
+      SETTING("gamepad", next, c.input.gamepad),
+      SETTING("ds4_back_as_touchpad_click", live, c.input.ds4_back_as_touchpad_click),
+      SETTING("motion_as_ds4", next, c.input.motion_as_ds4),
+      SETTING("touchpad_as_ds4", next, c.input.touchpad_as_ds4),
+      SETTING("ds5_inputtino_randomize_mac", next, c.input.ds5_inputtino_randomize_mac),
+      SETTING("mouse", live, c.input.mouse),
+      SETTING("keyboard", live, c.input.keyboard),
+      SETTING("controller", live, c.input.controller),
+      SETTING("always_send_scancodes", live, c.input.always_send_scancodes),
+      SETTING("high_resolution_scrolling", live, c.input.high_resolution_scrolling),
+      SETTING("native_pen_touch", next, c.input.native_pen_touch),
+      SETTING("enable_input_only_mode", next, c.input.enable_input_only_mode),
+      SETTING("forward_rumble", live, c.input.forward_rumble),
+
+      TRAY_SETTING("system_tray", c.sunshine.system_tray),
+      TRAY_SETTING("hide_tray_controls", c.sunshine.hide_tray_controls),
+      SETTING("enable_pairing", live, c.sunshine.enable_pairing),
+      SETTING("enable_discovery", live, c.sunshine.enable_discovery),
+      SETTING("envvar_compatibility_mode", next, c.sunshine.envvar_compatibility_mode),
+      SETTING("notify_pre_releases", live, c.sunshine.notify_pre_releases),
+      SETTING("legacy_ordering", live, c.sunshine.legacy_ordering),
+      SETTING("port", restart, c.sunshine.port),
+      SETTING("address_family", restart, c.sunshine.address_family),
+      SETTING("upnp", next, c.upnp),
+      SETTING("locale", live, c.sunshine.locale),
+      SETTING("min_log_level", live, c.sunshine.min_log_level),
+      SETTING("flags", restart, c.sunshine.flags),
+    };
+
+#undef TRAY_SETTING
+#undef SETTING
+
+    using vars_t = std::unordered_map<std::string, std::string>;
+    using settings_t = std::vector<const setting_t *>;
+
+    struct gate_t {
+      std::mutex mutex;
+      std::condition_variable given_back;
+      int users = 0;
+      bool taken = false;
+      std::thread::id owner;
+      std::function<void()> idle;
+    };
+
+    gate_t &gate() {
+      static auto *instance = new gate_t;
+      return *instance;
+    }
+
+    vars_t cmd_vars;
+    std::bitset<flag::FLAG_SIZE> cmd_flags;
+
+    std::mutex reload_mutex;
+    hooks_t hooks;
+    vars_t running_vars;
+    std::optional<std::pair<bundle_t, vars_t>> waiting;
+
+    std::mutex state_mutex;
+    bundle_t running = defaults;
+    keys_t restart_keys;
+    std::optional<std::string> own_output_name;
+    std::optional<bool> own_controller;
+    std::optional<std::string> own_gamepad;
+
+    bundle_t read_bundle(vars_t &vars, bool create_folders) {
+      auto bundle = defaults;
+      bundle.sunshine.flags = cmd_flags;
+      apply_config(vars, bundle, create_folders);
+      return bundle;
+    }
+
+    void load_at_start(vars_t &&vars) {
+#ifndef __ANDROID__
+      // TODO: Android can possibly support this
+      if (!fs::exists(stream.file_apps.c_str())) {
+        fs::copy_file(SUNSHINE_ASSETS_DIR "/apps.json", stream.file_apps);
+      }
+#endif
+
+      for (auto &[name, val] : vars) {
+#ifdef _WIN32
+        BOOST_LOG(info) << "config: ["sv << name << "] -- ["sv << utf8ToAcp(val) << ']';
+#else
+        BOOST_LOG(info) << "config: ["sv << name << "] -- ["sv << val << ']';
+#endif
+        modified_config_settings[name] = val;
+      }
+
+      auto unknown = vars;
+      auto bundle = read_bundle(unknown, true);
+
+      if (bundle.sunshine.min_log_level <= 3) {
+        for (auto &[var, _] : unknown) {
+          std::cout << "Warning: Unrecognized configurable option ["sv << var << ']' << std::endl;
+        }
+      }
+
+      bundle.sunshine.cmd = sunshine.cmd;
+      bundle.sunshine.config_file = sunshine.config_file;
+
+      video = bundle.video;
+      audio = bundle.audio;
+      stream = bundle.stream;
+      nvhttp = bundle.nvhttp;
+      input = bundle.input;
+      sunshine = bundle.sunshine;
+      running = std::move(bundle);
+      running_vars = std::move(vars);
+
+      ::video::active_hevc_mode = video.hevc_mode;
+      ::video::active_av1_mode = video.av1_mode;
+    }
+
+    settings_t differing(const bundle_t &wanted, group_e group) {
+      settings_t changed;
+      for (const auto &setting : settings) {
+        if (setting.group == group && !setting.same(running, wanted)) {
+          changed.push_back(&setting);
+        }
+      }
+      return changed;
+    }
+
+    keys_t names(const settings_t &changed) {
+      keys_t keys;
+      for (const auto *setting : changed) {
+        keys.emplace_back(setting->key);
+      }
+      std::sort(std::begin(keys), std::end(keys));
+      return keys;
+    }
+
+    bool overridden(std::string_view key) {
+      return (key == "output_name"sv && own_output_name) || (key == "controller"sv && own_controller) || (key == "gamepad"sv && own_gamepad);
+    }
+
+    void adopt(const settings_t &changed, const bundle_t &wanted, const vars_t &wanted_vars) {
+      std::lock_guard lock {state_mutex};
+
+      for (const auto *setting : changed) {
+        setting->keep(running, wanted);
+
+        const std::string key {setting->key};
+        if (auto it = wanted_vars.find(key); it != std::end(wanted_vars)) {
+          running_vars.insert_or_assign(key, it->second);
+        } else {
+          running_vars.erase(key);
+        }
+      }
+      combine_keys(running);
+
+      active_t active {video, audio, stream, nvhttp, input, sunshine, running.keybindings, running.rightalt_to_win, running.upnp, running.credentials_key};
+      for (const auto *setting : changed) {
+        if (!overridden(setting->key)) {
+          setting->publish(active, running);
+        }
+      }
+      input.keybindings = running.input.keybindings;
+      sunshine.upnp = running.sunshine.upnp;
+    }
+
+    template<class... A>
+    void call(const std::function<void(const A &...)> &hook, const A &...arguments) {
+      if (!hook) {
+        return;
+      }
+      try {
+        hook(arguments...);
+      } catch (const std::exception &err) {
+        BOOST_LOG(error) << "Couldn't finish taking over the settings: "sv << err.what();
       }
     }
 
-    ::video::active_hevc_mode = video.hevc_mode;
-    ::video::active_av1_mode = video.av1_mode;
+    std::string listed(const keys_t &keys) {
+      std::string text;
+      for (const auto &key : keys) {
+        text += (text.empty() ? "" : ", ") + key;
+      }
+      return text.empty() ? "none"s : text;
+    }
+
+    changes_t take(bundle_t &&wanted, vars_t &&wanted_vars) {
+      changes_t changes;
+
+      auto taken = differing(wanted, group_e::live);
+      if (!taken.empty()) {
+        adopt(taken, wanted, wanted_vars);
+      }
+
+      const auto next = differing(wanted, group_e::next);
+      changes.restart = names(differing(wanted, group_e::restart));
+      {
+        std::lock_guard lock {state_mutex};
+        restart_keys = changes.restart;
+      }
+
+      waiting.reset();
+      if (!next.empty()) {
+        if (alone_t alone; alone) {
+          adopt(next, wanted, wanted_vars);
+          call(hooks.alone, names(next));
+          taken.insert(std::end(taken), std::begin(next), std::end(next));
+        } else {
+          changes.next = names(next);
+          waiting.emplace(std::move(wanted), std::move(wanted_vars));
+        }
+      }
+
+      changes.live = names(taken);
+      if (!changes.live.empty()) {
+        call(hooks.after, changes.live);
+      }
+
+      BOOST_LOG(info) << "Settings taken over: "sv << listed(changes.live) << "; after the stream: "sv << listed(changes.next) << "; after a restart: "sv << listed(changes.restart);
+      return changes;
+    }
+
+    changes_t give_up(const vars_t &wanted_vars) {
+      changes_t changes;
+      for (const auto &setting : settings) {
+        const std::string key {setting.key};
+        const auto before = running_vars.find(key);
+        const auto after = wanted_vars.find(key);
+        const bool had = before != std::end(running_vars);
+        const bool has = after != std::end(wanted_vars);
+        if (had != has || (had && before->second != after->second)) {
+          changes.restart.push_back(key);
+        }
+      }
+      std::sort(std::begin(changes.restart), std::end(changes.restart));
+
+      std::lock_guard lock {state_mutex};
+      restart_keys = changes.restart;
+      return changes;
+    }
   }
 
+  use_t::use_t(use_t &&other) noexcept:
+      held {std::exchange(other.held, false)} {
+  }
+
+  use_t &use_t::operator=(use_t &&other) noexcept {
+    if (this != &other) {
+      release();
+      held = std::exchange(other.held, false);
+    }
+    return *this;
+  }
+
+  use_t::~use_t() {
+    release();
+  }
+
+  void use_t::release() {
+    if (!std::exchange(held, false)) {
+      return;
+    }
+
+    auto &shared = gate();
+    std::function<void()> idle;
+    {
+      std::lock_guard lock {shared.mutex};
+      if (--shared.users == 0) {
+        idle = shared.idle;
+      }
+    }
+    if (idle) {
+      idle();
+    }
+  }
+
+  use_t use() {
+    use_t token;
+    auto &shared = gate();
+    std::unique_lock lock {shared.mutex};
+    if (shared.taken && shared.owner == std::this_thread::get_id()) {
+      return token;
+    }
+    shared.given_back.wait(lock, [&shared] {
+      return !shared.taken;
+    });
+    ++shared.users;
+    token.held = true;
+    return token;
+  }
+
+  alone_t::alone_t():
+      held {false} {
+    auto &shared = gate();
+    std::unique_lock lock {shared.mutex};
+    shared.given_back.wait(lock, [&shared] {
+      return !shared.taken;
+    });
+    if (shared.users == 0) {
+      shared.taken = held = true;
+      shared.owner = std::this_thread::get_id();
+    }
+  }
+
+  alone_t::~alone_t() {
+    if (!held) {
+      return;
+    }
+
+    auto &shared = gate();
+    {
+      std::lock_guard lock {shared.mutex};
+      shared.taken = false;
+      shared.owner = {};
+    }
+    shared.given_back.notify_all();
+  }
+
+  void set_hooks(hooks_t wanted) {
+    std::lock_guard serial {reload_mutex};
+    {
+      std::lock_guard lock {gate().mutex};
+      gate().idle = std::exchange(wanted.idle, nullptr);
+    }
+    hooks = std::move(wanted);
+  }
+
+  changes_t reload(std::string_view file_content) {
+    std::lock_guard serial {reload_mutex};
+    vars_t vars;
+    try {
+      vars = parse_config(file_content);
+      for (const auto &[name, value] : cmd_vars) {
+        vars.insert_or_assign(name, value);
+      }
+
+      auto unknown = vars;
+      auto wanted = read_bundle(unknown, false);
+      return take(std::move(wanted), vars_t {vars});
+    } catch (const std::exception &err) {
+      BOOST_LOG(warning) << "Couldn't take over the settings, a restart is needed: "sv << err.what();
+    } catch (...) {
+      BOOST_LOG(warning) << "Couldn't take over the settings, a restart is needed"sv;
+    }
+    return give_up(vars);
+  }
+
+  void take_over() {
+    std::lock_guard serial {reload_mutex};
+    if (!waiting) {
+      return;
+    }
+
+    keys_t taken;
+    {
+      alone_t alone;
+      if (!alone) {
+        return;
+      }
+
+      const auto [wanted, wanted_vars] = std::move(*waiting);
+      waiting.reset();
+      const auto next = differing(wanted, group_e::next);
+      adopt(next, wanted, wanted_vars);
+      taken = names(next);
+      call(hooks.alone, taken);
+    }
+
+    if (!taken.empty()) {
+      BOOST_LOG(info) << "Settings taken over after the stream: "sv << listed(taken);
+      call(hooks.after, taken);
+    }
+  }
+
+  keys_t restart_needed() {
+    std::lock_guard lock {state_mutex};
+    return restart_keys;
+  }
+
+  std::vector<std::pair<std::string, group_e>> groups() {
+    std::vector<std::pair<std::string, group_e>> all;
+    for (const auto &setting : settings) {
+      all.emplace_back(setting.key, setting.group);
+    }
+    return all;
+  }
+
+  void override_output_name(std::optional<std::string> name) {
+    std::lock_guard lock {state_mutex};
+    own_output_name = std::move(name);
+    const auto &wanted = own_output_name ? *own_output_name : running.video.output_name;
+    if (video.output_name != wanted) {
+      video.output_name = wanted;
+    }
+  }
+
+  void override_controller(std::optional<bool> enabled, std::optional<std::string> gamepad) {
+    std::lock_guard lock {state_mutex};
+    own_controller = enabled;
+    own_gamepad = std::move(gamepad);
+    input.controller = own_controller.value_or(running.input.controller);
+    input.gamepad = own_gamepad ? *own_gamepad : running.input.gamepad.copy();
+  }
   int parse(int argc, char *argv[]) {
-    std::unordered_map<std::string, std::string> cmd_vars;
 #ifdef _WIN32
     bool shortcut_launch = false;
     bool service_admin_launch = false;
@@ -1413,7 +2020,7 @@ namespace config {
 
           break;
         }
-        if (apply_flags(line + 1)) {
+        if (apply_flags(line + 1, cmd_flags)) {
           logging::print_help(*argv);
           return -1;
         }
@@ -1459,13 +2066,13 @@ namespace config {
       auto vars = parse_config(file_handler::read_file(sunshine.config_file.c_str()));
 
       for (auto &[name, value] : cmd_vars) {
-        vars.insert_or_assign(std::move(name), std::move(value));
+        vars.insert_or_assign(name, value);
       }
 
       // Apply the config. Note: This will try to create any paths
       // referenced in the config, so we may receive exceptions if
       // the path is incorrect or inaccessible.
-      apply_config(std::move(vars));
+      load_at_start(std::move(vars));
       config_loaded = true;
     } catch (const std::filesystem::filesystem_error &err) {
       BOOST_LOG(fatal) << "Failed to apply config: "sv << err.what();
@@ -1479,7 +2086,7 @@ namespace config {
     // so that service instance will do the work instead.
 
     if (!config_loaded && !shortcut_launch) {
-      BOOST_LOG(fatal) << "To relaunch Apollo successfully, use the shortcut in the Start Menu. Do not run sunshine.exe manually."sv;
+      BOOST_LOG(fatal) << "To relaunch rzgs successfully, use the shortcut in the Start Menu. Do not run sunshine.exe manually."sv;
       std::this_thread::sleep_for(10s);
 #else
     if (!config_loaded) {

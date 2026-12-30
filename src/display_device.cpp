@@ -751,6 +751,11 @@ namespace display_device {
     return std::make_unique<deinit_t>();
   }
 
+  void set_revert_delay(std::chrono::milliseconds delay) {
+    std::lock_guard lock {DD_DATA.mutex};
+    DD_DATA.config_revert_delay = delay;
+  }
+
   std::string map_output_name(const std::string &output_name) {
     std::lock_guard lock {DD_DATA.mutex};
     if (!DD_DATA.sm_instance) {
