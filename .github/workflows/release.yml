@@ -1,0 +1,331 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VERSION: "1.0.0"
+  BUILD_VERSION: "1.0.0"
+  BRANCH: main
+  COMMIT: ${{ github.sha }}
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ucrt64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-cppwinrt
+            mingw-w64-ucrt-x86_64-curl-winssl
+            mingw-w64-ucrt-x86_64-MinHook
+            mingw-w64-ucrt-x86_64-miniupnpc
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-nsis
+            mingw-w64-ucrt-x86_64-libatomic
+            mingw-w64-ucrt-x86_64-libvpl
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-toolchain
+
+      - name: Build the app
+        shell: pwsh
+        working-directory: app
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          rustup update stable --no-self-update
+          cargo +stable build --release --locked
+
+      - name: Get the virtual display driver
+        shell: pwsh
+        run: |
+          $files = @{
+            "SudoVDA.dll" = "47ee263cb5de9382c6630a2d7f3dafec4a49419f953beec869ca5dd0c460ff63"
+            "nefconc.exe" = "9dba1f1a9e2b21843c4a0ca6c6ffa9e747250dd6e42c8c14325ca069ad43ea8f"
+          }
+          $setup = "$env:RUNNER_TEMP\Apollo-0.4.6.exe"
+          Invoke-WebRequest https://github.com/ClassicOldSong/Apollo/releases/download/v0.4.6/Apollo-0.4.6.exe -OutFile $setup
+          if ((Get-FileHash $setup).Hash -ne "42b2aefaacb3474511517a56b96ee9f0517f30ac38b5dd2fda9fd5b478f5021a") { throw "The Apollo installer is not the expected one" }
+          7z x $setup "-o$env:RUNNER_TEMP\apollo" -y | Out-Null
+          foreach ($name in $files.Keys) {
+            $found = Get-ChildItem "$env:RUNNER_TEMP\apollo" -Recurse -Filter $name | Where-Object { (Get-FileHash $_.FullName).Hash -eq $files[$name] } | Select-Object -First 1
+            if (-not $found) { throw "$name is missing or not the expected one" }
+            Copy-Item $found.FullName src_assets/windows/drivers/sudovda/
+          }
+
+      - name: Build the server
+        shell: msys2 {0}
+        run: |
+          export PATH="$PATH:/c/Program Files/nodejs"
+          configure() {
+            cmake -B build -G Ninja -S . \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DBUILD_WERROR=OFF \
+              -DSUNSHINE_ASSETS_DIR=assets \
+              -DRZGS_APP="$(cygpath -m "$PWD/app/target/release/rzgs.exe")"
+          }
+          configure || {
+            sed -i '/source_group(TREE/d' build/_deps/boost-src/libs/locale/CMakeLists.txt
+            configure
+          }
+          ninja -C build -k 0
+
+      - name: Make the installer
+        shell: msys2 {0}
+        run: |
+          cd build
+          cpack -G NSIS || { cat cpack_artifacts/_CPack_Packages/win64/NSIS/NSISOutput.log; exit 1; }
+          mv cpack_artifacts/rzgs.exe ../rzgs-windows-x64-setup.exe
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: rzgs-windows
+          path: rzgs-windows-x64-setup.exe
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Install over Apollo and start
+        shell: pwsh
+        timeout-minutes: 10
+        run: ./.github/check-windows.ps1 -Setup .\rzgs-windows-x64-setup.exe -Apollo "$env:RUNNER_TEMP\Apollo-0.4.6.exe"
+
+  linux-app:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build the app
+        working-directory: app
+        run: |
+          rustup update stable --no-self-update
+          cargo +stable build --release --locked
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: app-linux
+          path: app/target/release/rzgs
+          if-no-files-found: error
+
+  linux:
+    needs: linux-app
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: appimage
+            os: ubuntu-22.04
+          - kind: deb
+            os: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Make room
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - uses: actions/download-artifact@v6
+        with:
+          name: app-linux
+          path: app-linux
+
+      - name: Build libva
+        if: matrix.kind == 'appimage'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdrm-dev libfuse2 libgl-dev libwayland-dev libx11-xcb-dev libxcb-dri3-dev libxfixes-dev autoconf automake libtool
+          mkdir "$RUNNER_TEMP/libva"
+          cd "$RUNNER_TEMP/libva"
+          gh release download --archive=tar.gz --repo=intel/libva
+          tar xzf ./*.tar.gz --strip-components=1
+          ./autogen.sh --prefix=/usr --libdir=/usr/lib/x86_64-linux-gnu --enable-drm --enable-x11 --enable-glx --enable-wayland --without-legacy
+          make -j"$(nproc)"
+          sudo make install
+
+      - name: Build
+        run: |
+          chmod +x app-linux/rzgs scripts/linux_build.sh
+          export RZGS_APP="$PWD/app-linux/rzgs"
+          options=(
+            --publisher-name=RegplayzOg
+            --publisher-website=https://github.com/RegplayzOg/rzgs
+            --publisher-issue-url=https://github.com/RegplayzOg/rzgs/issues
+            --skip-cleanup
+            --ubuntu-test-repo
+          )
+          if [ "${{ matrix.kind }}" = appimage ]; then
+            options+=(--appimage-build)
+          fi
+          mkdir -p build
+          for step in deps cmake; do
+            ./scripts/linux_build.sh "${options[@]}" --step=$step
+          done
+          source "$HOME/.nvm/nvm.sh"
+          ninja -C build -k 0
+
+      - name: Make the deb
+        if: matrix.kind == 'deb'
+        run: |
+          cpack -G DEB --config build/CPackConfig.cmake
+          mv build/cpack_artifacts/rzgs.deb rzgs-ubuntu-24.04-amd64.deb
+
+      - name: Install the deb and start
+        if: matrix.kind == 'deb'
+        run: |
+          dpkg-deb -I rzgs-ubuntu-24.04-amd64.deb
+          sudo apt-get install -y ./rzgs-ubuntu-24.04-amd64.deb
+          getcap "$(readlink -f /usr/bin/sunshine)" | grep cap_sys_admin
+          sunshine --version
+          bash .github/start-check.sh sunshine rzgs
+
+      - name: Make the AppImage
+        if: matrix.kind == 'appimage'
+        working-directory: build
+        run: |
+          DESTDIR=AppDir ninja install
+          cp -f ../packaging/linux/AppImage/AppRun AppDir/
+          chmod +x AppDir/AppRun
+          cp ../apollo.svg rzgs.svg
+          sudo apt-get install -y libgtk-3-dev librsvg2-dev
+          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          wget -q https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh
+          chmod +x linuxdeploy-x86_64.AppImage linuxdeploy-plugin-gtk.sh
+          export DEPLOY_GTK_VERSION=3
+          ./linuxdeploy-x86_64.AppImage \
+            --appdir AppDir \
+            --plugin gtk \
+            --executable ./sunshine \
+            --executable ../app-linux/rzgs \
+            --icon-file rzgs.svg \
+            --desktop-file dev.lizardbyte.app.Sunshine.desktop \
+            --output appimage
+          mv rzgs*.AppImage ../rzgs-linux-x86_64.AppImage
+
+      - name: Start the AppImage
+        if: matrix.kind == 'appimage'
+        run: |
+          chmod +x rzgs-linux-x86_64.AppImage
+          bash .github/start-check.sh "./rzgs-linux-x86_64.AppImage --server"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: rzgs-${{ matrix.kind }}
+          path: rzgs-*
+          compression-level: 0
+          if-no-files-found: error
+
+  arch:
+    needs: linux-app
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install packages
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git cmake ninja nodejs npm python curl libayatana-appindicator \
+            libcap libdrm libevdev libnotify libpulse libva libx11 libxcb libxfixes libxkbcommon libxrandr libxtst \
+            mesa miniupnpc numactl openssl opus wayland avahi which cuda
+          rm -rf /var/cache/pacman/pkg/*
+
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - uses: actions/download-artifact@v6
+        with:
+          name: app-linux
+          path: app-linux
+
+      - name: Build
+        run: |
+          chmod +x app-linux/rzgs
+          append_path() { PATH="$PATH:$1"; }
+          source /etc/profile.d/cuda.sh
+          compiler="$(ls /usr/bin/g++-[0-9]* | sort -V | tail -1)"
+          export CUDA_PATH=/opt/cuda NVCC_CCBIN="${NVCC_CCBIN:-$compiler}"
+          configure() {
+            cmake -B build -G Ninja -S . -Wno-dev \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DBUILD_WERROR=OFF \
+              -DCMAKE_INSTALL_PREFIX=/usr \
+              -DBOOST_LOCALE_ENABLE_ICU=OFF \
+              -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc \
+              -DSUNSHINE_ASSETS_DIR=share/sunshine \
+              -DSUNSHINE_EXECUTABLE_PATH=/usr/bin/sunshine \
+              -DRZGS_APP="$PWD/app-linux/rzgs"
+          }
+          configure || {
+            sed -i '/source_group(TREE/d' build/_deps/boost-src/libs/locale/CMakeLists.txt
+            configure
+          }
+          ninja -C build -k 0
+
+      - name: Package
+        run: |
+          DESTDIR="$PWD/tree" ninja -C build install/strip
+          useradd -m builder
+          cp -r packaging/linux/Arch/binary /home/builder/package
+          chown -R builder tree /home/builder/package
+          su builder -c "cd ~/package && RZGS_VERSION=$VERSION RZGS_TREE='$PWD/tree' PACKAGER=RegplayzOg PKGEXT=.pkg.tar.zst makepkg --nodeps --noconfirm"
+          mv /home/builder/package/rzgs-*.pkg.tar.zst rzgs-arch-x86_64.pkg.tar.zst
+
+      - name: Install the package and start
+        run: |
+          pacman -U --noconfirm rzgs-arch-x86_64.pkg.tar.zst
+          getcap "$(readlink -f /usr/bin/sunshine)" | grep cap_sys_admin
+          sunshine --version
+          bash .github/start-check.sh sunshine rzgs
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: rzgs-arch
+          path: rzgs-arch-x86_64.pkg.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux, arch]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v6
+        with:
+          path: files
+          pattern: rzgs-*
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd files
+          sha256sum rzgs-* > SHA256SUMS.txt
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" * --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" * --verify-tag --title "rzgs ${GITHUB_REF_NAME#v}" --notes-file ../.github/release-notes.md --latest
+          fi

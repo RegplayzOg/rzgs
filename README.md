@@ -2,11 +2,25 @@
 
 # rzgs
 
-The program that runs on the PC you want to use from somewhere else. rzgs is a fork of [Apollo](https://github.com/ClassicOldSong/Apollo), which is a fork of [Sunshine](https://github.com/LizardByte/Sunshine). It has its own Windows app, so you don't need the web page to set it up.
+The program that runs on the PC you want to use from somewhere else. rzgs is a fork of [Apollo](https://github.com/ClassicOldSong/Apollo), which is a fork of [Sunshine](https://github.com/LizardByte/Sunshine). It has its own app, so you don't need the web page to set it up.
 
 Connect to it with [rzgc](https://github.com/RegplayzOg/rzgc) on Windows and Linux, or [rzgc-m](https://github.com/RegplayzOg/rzgc-m) on Android.
 
-> **There is no download yet.** rzgs has only been tested on one PC so far. You can [build it yourself](#building).
+## Download
+
+| Your PC | File | How to install |
+| --- | --- | --- |
+| **Windows 10 and 11** | [rzgs-windows-x64-setup.exe](https://github.com/RegplayzOg/rzgs/releases/latest/download/rzgs-windows-x64-setup.exe) | Open it and follow the steps |
+| **Arch Linux** | [rzgs-arch-x86_64.pkg.tar.zst](https://github.com/RegplayzOg/rzgs/releases/latest/download/rzgs-arch-x86_64.pkg.tar.zst) | `sudo pacman -U` and the file name |
+| **Ubuntu 24.04** | [rzgs-ubuntu-24.04-amd64.deb](https://github.com/RegplayzOg/rzgs/releases/latest/download/rzgs-ubuntu-24.04-amd64.deb) | `sudo apt install ./` and the file name |
+| **Other Linux** | [rzgs-linux-x86_64.AppImage](https://github.com/RegplayzOg/rzgs/releases/latest/download/rzgs-linux-x86_64.AppImage) | Allow it to run, start it once with `--install`, restart the PC, then open it |
+
+- **Windows warns you about the file?** The installer is not signed. Click **More info**, then **Run anyway**.
+- **Do you have Apollo on Windows?** The installer takes over your settings and paired devices and then removes Apollo, so you don't have to pair again.
+- **Linux is new and little tested.** The file browser and the virtual screen only work on Windows for now. The AppImage can't show a GNOME or KDE desktop on Wayland, so use X11 there, or one of the packages above.
+- **The app doesn't open?** It needs a working graphics driver. Without one you can still use the web page: `https://localhost:47990`
+
+Something doesn't work? [Tell me here](https://github.com/RegplayzOg/rzgs/issues).
 
 ## What is different from Apollo
 
@@ -29,9 +43,9 @@ Connect to it with [rzgc](https://github.com/RegplayzOg/rzgc) on Windows and Lin
 
 ## Building
 
-rzgs is made for Windows. The files for Linux and macOS are still here from Apollo, but they have not been tested with these changes.
+You only need this if you want to change rzgs yourself. The files for macOS are still here from Apollo, but they have not been tested with these changes.
 
-**The server:** follow the [building guide](docs/building.md) for Windows, and clone this repository instead of Apollo:
+**The server:** follow the [building guide](docs/building.md), and clone this repository instead of Apollo:
 
 ```
 git clone --recurse-submodules https://github.com/RegplayzOg/rzgs.git
@@ -44,7 +58,7 @@ cd app
 cargo build --release
 ```
 
-Put `rzgs.exe` from `app/target/release` in the same folder as the server.
+Put `rzgs.exe` (or `rzgs` on Linux) from `app/target/release` in the same folder as the server. The files on the release page are made by [this workflow](.github/workflows/release.yml).
 
 The service, the settings folder and some file names are still called Apollo or Sunshine, so an existing Apollo setup keeps working.
 

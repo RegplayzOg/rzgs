@@ -734,7 +734,7 @@ namespace platf {
    */
   void open_url(const std::string &url);
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
   bool open_app(const std::string &argument);
 #endif
 

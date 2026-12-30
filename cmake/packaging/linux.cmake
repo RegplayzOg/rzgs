@@ -59,6 +59,8 @@ set(CPACK_DEBIAN_PACKAGE_DEPENDS "\
             libva-drm2, \
             libwayland-client0, \
             libx11-6, \
+            libxkbcommon0, \
+            libxkbcommon-x11-0, \
             miniupnpc, \
             openssl | libssl3")
 set(CPACK_RPM_PACKAGE_REQUIRES "\
@@ -142,6 +144,12 @@ if(${SUNSHINE_TRAY} STREQUAL 1)
                     ${CPACK_RPM_PACKAGE_REQUIRES}, \
                     libappindicator-gtk3 >= 12.10.0")
 endif()
+
+if(RZGS_APP)
+    install(PROGRAMS "${RZGS_APP}" DESTINATION "bin" RENAME "rzgs")
+endif()
+set(CPACK_DEBIAN_PACKAGE_CONFLICTS "sunshine, apollo")
+set(CPACK_DEBIAN_PACKAGE_REPLACES "sunshine, apollo")
 
 # desktop file
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_FQDN}.desktop"

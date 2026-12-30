@@ -27,7 +27,7 @@ extern "C" {
 using namespace std::literals;
 
 void launch_ui(const std::optional<std::string> &path) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
   if (platf::open_app(path ? "pair" : "")) {
     return;
   }

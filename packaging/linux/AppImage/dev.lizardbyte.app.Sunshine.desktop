@@ -2,12 +2,12 @@
 Categories=RemoteAccess;Network;
 Comment=@PROJECT_DESCRIPTION@
 Exec=sunshine
-Icon=sunshine
+Icon=rzgs
 Keywords=gamestream;stream;moonlight;remote play;
 Name=@PROJECT_NAME@
 Terminal=true
 Type=Application
 Version=1.0
 X-AppImage-Arch=x86_64
-X-AppImage-Name=sunshine
+X-AppImage-Name=rzgs
 X-AppImage-Version=@PROJECT_VERSION@

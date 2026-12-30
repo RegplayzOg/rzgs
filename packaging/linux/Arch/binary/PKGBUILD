@@ -1,0 +1,45 @@
+pkgname=rzgs
+pkgver=${RZGS_VERSION}
+pkgrel=1
+pkgdesc="Stream your PC to your other devices"
+arch=('x86_64')
+url="https://github.com/RegplayzOg/rzgs"
+license=('GPL-3.0-only')
+install=rzgs.install
+options=('!strip' '!debug')
+depends=(
+  'avahi'
+  'curl'
+  'gcc-libs'
+  'libayatana-appindicator'
+  'libcap'
+  'libdrm'
+  'libevdev'
+  'libnotify'
+  'libpulse'
+  'libva'
+  'libx11'
+  'libxcb'
+  'libxfixes'
+  'libxkbcommon'
+  'libxrandr'
+  'libxtst'
+  'mesa'
+  'miniupnpc'
+  'numactl'
+  'openssl'
+  'opus'
+  'systemd-libs'
+  'wayland'
+  'which'
+)
+optdepends=(
+  'nvidia-utils: NVIDIA encoding'
+  'libva-mesa-driver: AMD encoding'
+  'intel-media-driver: Intel encoding'
+)
+conflicts=('sunshine' 'apollo')
+
+package() {
+  cp -a "${RZGS_TREE}/." "${pkgdir}/"
+}

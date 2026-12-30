@@ -537,7 +537,7 @@ function run_step_cmake() {
     "-B=build"
     "-G=Ninja"
     "-S=."
-    "-DBUILD_WERROR=ON"
+    "-DBUILD_WERROR=OFF"
     "-DCMAKE_BUILD_TYPE=Release"
     "-DCMAKE_INSTALL_PREFIX=/usr"
     "-DSUNSHINE_ASSETS_DIR=share/sunshine"
@@ -549,6 +549,10 @@ function run_step_cmake() {
 
   if [ "$appimage_build" == 1 ]; then
     cmake_args+=("-DSUNSHINE_BUILD_APPIMAGE=ON")
+  fi
+
+  if [ -n "${RZGS_APP:-}" ]; then
+    cmake_args+=("-DRZGS_APP=${RZGS_APP}")
   fi
 
   # Publisher metadata

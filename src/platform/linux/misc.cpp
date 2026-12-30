@@ -9,6 +9,7 @@
 #endif
 
 // standard includes
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 
@@ -357,6 +358,37 @@ std::string get_local_ip_for_gateway() {
       BOOST_LOG(info) << "Opened url ["sv << url << "]"sv;
       child.detach();
     }
+  }
+
+  bool open_app(const std::string &argument) {
+    std::error_code ec;
+    const auto own = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (ec) {
+      return false;
+    }
+
+    const auto app = own.parent_path() / "rzgs";
+    if (!std::filesystem::is_regular_file(app, ec)) {
+      return false;
+    }
+
+    const auto *home = std::getenv("HOME");
+    auto working_dir = boost::filesystem::path(home ? home : "/");
+    auto command = "\"" + app.string() + "\"";
+    if (!argument.empty()) {
+      command += " " + argument;
+    }
+
+    boost::process::v1::environment _env = boost::this_process::environment();
+    auto child = run_command(false, false, command, working_dir, _env, nullptr, ec, nullptr);
+    if (ec) {
+      BOOST_LOG(warning) << "Couldn't open the rzgs app: "sv << ec.message();
+      return false;
+    }
+
+    BOOST_LOG(info) << "Opened the rzgs app"sv;
+    child.detach();
+    return true;
   }
 
   void adjust_thread_priority(thread_priority_e priority) {

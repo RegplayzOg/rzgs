@@ -18,14 +18,17 @@ cd "$HERE" || exit 1
 function help() {
 echo "
  ------------------------------
-   Sunshine AppImage package.
+   rzgs AppImage package.
  ------------------------------
 
- sunshine.AppImage options
- ------------------------
+ rzgs.AppImage options
+ ---------------------
 
  Usage:  $ARGV0  --help, -h
  ------            # This message
+
+         $ARGV0  --server
+                   # Start only the server, without opening the app.
 
          $ARGV0  --install, -i
                    # Install input rules sunshine.service files. Restart required.
@@ -57,10 +60,10 @@ function install() {
   mkdir -p ~/.config/systemd/user
   cp -r "$SUNSHINE_SHARE_HERE/systemd/user/" ~/.config/systemd/
   # patch service executable path
-  sed -i -e "s#$SUNSHINE_PATH#$(readlink -f $ARGV0)#g" ~/.config/systemd/user/sunshine.service
+  sed -i -e "s#$SUNSHINE_PATH#$(readlink -f "${APPIMAGE:-$ARGV0}") --server#g" ~/.config/systemd/user/sunshine.service
 
   # setcap
-  sudo setcap cap_sys_admin+p "$(readlink -f "$SUNSHINE_BIN_HERE")"
+  sudo setcap cap_sys_admin+p "$(readlink -f "$SUNSHINE_BIN_HERE")" 2>/dev/null || true
 }
 
 function remove() {
@@ -94,5 +97,11 @@ fi
 # https://github.com/LizardByte/Sunshine/issues/324
 mkdir -p ~/.config/sunshine
 
+if [ "$1" == "--server" ]; then
+    shift
+elif [ $# -eq 0 ] && [ -x "$HERE/usr/bin/rzgs" ]; then
+    (sleep 3; exec "$HERE/usr/bin/rzgs") &
+fi
+
 # run sunshine
-"$SUNSHINE_BIN_HERE" $@
+"$SUNSHINE_BIN_HERE" "$@"

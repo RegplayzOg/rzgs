@@ -3,6 +3,16 @@
 
 set(CPACK_NSIS_INSTALLED_ICON_NAME "${PROJECT__DIR}\\\\${PROJECT_EXE}")
 
+set(CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS
+        "${CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS}
+        IfFileExists '$PROGRAMFILES64\\\\Apollo\\\\sunshine.exe' 0 NoApollo
+        MessageBox MB_OKCANCEL|MB_ICONINFORMATION \
+            'Apollo is installed on this PC. rzgs will take over its settings and paired devices, and then replace it.' \
+            /SD IDOK IDOK NoApollo
+            Abort
+        NoApollo:
+        ")
+
 # Extra install commands
 # Restores permissions on the install directory
 # Migrates config files from the root into the new config folder
@@ -12,6 +22,7 @@ SET(CPACK_NSIS_EXTRA_INSTALL_COMMANDS
         IfSilent +2 0
         # ExecShell 'open' 'https://docs.lizardbyte.dev/projects/sunshine'
         nsExec::ExecToLog 'icacls \\\"$INSTDIR\\\" /reset'
+        nsExec::ExecToLog '\\\"$INSTDIR\\\\scripts\\\\take-over.bat\\\"'
         nsExec::ExecToLog '\\\"$INSTDIR\\\\scripts\\\\update-path.bat\\\" add'
         nsExec::ExecToLog '\\\"$INSTDIR\\\\drivers\\\\sudovda\\\\install.bat\\\"'
         nsExec::ExecToLog '\\\"$INSTDIR\\\\scripts\\\\migrate-config.bat\\\"'
@@ -79,3 +90,6 @@ set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL "ON")
 #         "https://app.lizardbyte.dev" "LizardByte Web Site"
 #         "https://app.lizardbyte.dev/support" "LizardByte Support")
 set(CPACK_NSIS_MANIFEST_DPI_AWARE true)
+if(RZGS_APP)
+    set(CPACK_NSIS_MUI_FINISHPAGE_RUN "rzgs.exe")
+endif()

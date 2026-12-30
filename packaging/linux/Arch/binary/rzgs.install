@@ -1,0 +1,18 @@
+prepare_host() {
+  setcap cap_sys_admin+p "$(readlink -f usr/bin/sunshine)" || true
+  udevadm control --reload-rules || true
+  udevadm trigger --property-match=DEVNAME=/dev/uinput || true
+  udevadm trigger --property-match=DEVNAME=/dev/uhid || true
+  modprobe uinput || true
+  modprobe uhid || true
+}
+
+post_install() {
+  prepare_host
+  echo "Open rzgs from your app menu to set it up."
+  echo "To start it with your desktop: systemctl --user enable sunshine"
+}
+
+post_upgrade() {
+  prepare_host
+}
