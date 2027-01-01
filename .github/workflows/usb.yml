@@ -67,7 +67,64 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
         timeout-minutes: 2
-        run: |
-          Get-WinEvent -FilterHashtable @{ LogName = "System"; StartTime = (Get-Date).AddMinutes(-15); Level = 1, 2, 3 } -ErrorAction SilentlyContinue | Select-Object -First 60 TimeCreated, ProviderName, Id, Message | Format-Table -AutoSize -Wrap
-          Get-ChildItem $env:windir\Minidump, $env:windir\LiveKernelReports -Recurse -File -ErrorAction SilentlyContinue | Format-Table FullName, Length
-          exit 0
+        run: ./.github/usb-events.ps1
+
+  program:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Find the built program
+        id: built
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/usb-find-build.ps1
+
+      - uses: actions/download-artifact@v6
+        with:
+          name: rzgs-windows
+          path: built
+          run-id: ${{ steps.built.outputs.run }}
+          github-token: ${{ github.token }}
+
+      - name: Get the libraries
+        shell: pwsh
+        run: git submodule update --init --depth 1 third-party/Simple-Web-Server third-party/googletest
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ucrt64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-openssl
+
+      - name: Build the tests
+        shell: msys2 {0}
+        run: bash .github/usb-build.sh
+
+      - name: Install the USB driver
+        shell: pwsh
+        timeout-minutes: 6
+        run: ./.github/usb-driver.ps1
+
+      - name: Install rzgs
+        shell: pwsh
+        timeout-minutes: 6
+        run: ./.github/check-windows.ps1 -Setup .\built\rzgs-windows-x64-setup.exe
+
+      - name: Tests with the running program
+        id: tests
+        shell: pwsh
+        timeout-minutes: 14
+        run: .\usb-build\usbprogram.exe "C:\Program Files\rzgs"
+
+      - name: What Windows says
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        shell: pwsh
+        timeout-minutes: 2
+        run: ./.github/usb-events.ps1

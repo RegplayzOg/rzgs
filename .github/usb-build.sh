@@ -19,6 +19,7 @@ build usb src/platform/windows/usb.cpp & jobs+=($!)
 build host src/platform/windows/usb_host.cpp & jobs+=($!)
 build test tests/unit/platform/test_usb.cpp & jobs+=($!)
 build real tests/usb/real.cpp -DRZ_USB_REAL & jobs+=($!)
+build program tests/usb/program.cpp -DRZ_USB_REAL & jobs+=($!)
 build gtest third-party/googletest/googletest/src/gtest-all.cc & jobs+=($!)
 build main third-party/googletest/googletest/src/gtest_main.cc & jobs+=($!)
 good=0
@@ -30,4 +31,5 @@ done
 cd usb-build
 g++ -static -o usbtest.exe test.o usb.o host.o gtest.o main.o "${libs[@]}"
 g++ -static -o usbreal.exe real.o usb.o host.o "${libs[@]}"
+g++ -static -o usbprogram.exe program.o usb.o host.o "${libs[@]}"
 ls -l ./*.exe

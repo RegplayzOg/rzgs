@@ -108,7 +108,7 @@ namespace usb_test {
   };
 
   inline creds_t make_creds(const std::string &name) {
-    auto key = EVP_EC_gen("P-256");
+    auto key = EVP_RSA_gen(2048);
     auto cert = X509_new();
     X509_set_version(cert, 2);
     ASN1_INTEGER_set(X509_get_serialNumber(cert), 1);
@@ -240,9 +240,10 @@ namespace usb_test {
       stream.handshake(asio::ssl::stream_base::client);
     }
 
-    answer_t ask(const std::string &method, const std::string &path, const std::string &headers = "") {
+    answer_t ask(const std::string &method, const std::string &path, const std::string &headers = "", const std::string &body = "") {
       error_code ec;
-      asio::write(stream, asio::buffer(method + " " + path + " HTTP/1.1\r\nHost: pc\r\n" + headers + "\r\n"), ec);
+      auto length = body.empty() ? ""s : "Content-Length: " + std::to_string(body.size()) + "\r\n";
+      asio::write(stream, asio::buffer(method + " " + path + " HTTP/1.1\r\nHost: pc\r\n" + headers + length + "\r\n" + body), ec);
       return read_answer();
     }
 
@@ -430,7 +431,26 @@ namespace usb_test {
     return found->second;
   }
 
-  class site_t {
+  class place_t {
+  public:
+    unsigned short port() const {
+      return number;
+    }
+
+    client_t connect(const std::string &name = "laptop") const {
+      return client_t(number, &creds_of(name));
+    }
+
+    json status(const std::string &name = "laptop") const {
+      auto client = connect(name);
+      return client.ask("GET", "/usb/status").value();
+    }
+
+  protected:
+    unsigned short number = 0;
+  };
+
+  class site_t: public place_t {
   public:
     site_t() = default;
     site_t(const site_t &) = delete;
@@ -481,22 +501,8 @@ namespace usb_test {
       server.reset();
     }
 
-    unsigned short port() const {
-      return number;
-    }
-
-    client_t connect(const std::string &name = "laptop") const {
-      return client_t(number, &creds_of(name));
-    }
-
-    json status(const std::string &name = "laptop") const {
-      auto client = connect(name);
-      return client.ask("GET", "/usb/status").value();
-    }
-
   private:
     std::unique_ptr<server_t> server;
     std::thread thread;
-    unsigned short number = 0;
   };
 }
