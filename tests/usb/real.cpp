@@ -1163,6 +1163,108 @@ namespace {
     run(tool() + location + " --stop");
   }
 
+  DEVINST node_of(const std::string &id) {
+    std::wstring wide(id.begin(), id.end());
+    DEVINST node = 0;
+    return CM_Locate_DevNodeW(&node, wide.data(), CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS ? node : 0;
+  }
+
+  std::string state_of(DEVINST node) {
+    ULONG status = 0;
+    ULONG problem = 0;
+    auto result = CM_Get_DevNode_Status(&status, &problem, node, 0);
+    std::ostringstream out;
+    out << "result " << result << " status " << std::hex << status << std::dec << " problem " << problem;
+    return out.str();
+  }
+
+  void ask_windows(DEVINST node) {
+    auto from = clock_t_::now();
+    for (int attempt = 1; attempt <= 400; ++attempt) {
+      std::array<wchar_t, MAX_PATH> name {};
+      PNP_VETO_TYPE veto = PNP_VetoTypeUnknown;
+      auto at = since(from);
+      auto result = CM_Request_Device_EjectW(node, &veto, name.data(), name.size(), 0);
+      std::string text;
+      for (auto letter = name.data(); *letter; ++letter) {
+        text += static_cast<char>(*letter);
+      }
+      bool done = result == CR_SUCCESS && veto == PNP_VetoTypeUnknown;
+      if (attempt <= 4 || attempt % 40 == 0 || done) {
+        note("attempt " + std::to_string(attempt) + " at " + ms(at) + " took " + ms(since(from) - at) + ": result " + std::to_string(result) + ", veto " + std::to_string(veto) + " " + text);
+      }
+      if (done) {
+        return;
+      }
+      std::this_thread::sleep_for(25ms);
+    }
+  }
+
+  int probe() {
+    timeBeginPeriod(1);
+    auto folder = fs::temp_directory_path() / ("rzusbprobe" + std::to_string(GetCurrentProcessId()));
+    fs::create_directories(folder);
+    bench_t bench(folder);
+    bench.open();
+    auto disk = std::make_shared<disk_t>("RZ0000000001", 96 * MB);
+    bool fresh = true;
+    for (std::string kind : {"exFAT", "FAT32", "NTFS"}) {
+      fresh = true;
+      for (std::string how : {"nothing open", "just written", "just written, 3 s later", "just written, volume flushed", "just written, file flushed", "just written, 60 ms round trip", "refused once"}) {
+        part(kind + ", " + how);
+        cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-2");
+        auto letter = bench.ready(cable) ? wait_letter(disk->serial) : 0;
+        if (!letter) {
+          note("no disk");
+          continue;
+        }
+        if (std::exchange(fresh, false)) {
+          format(letter, kind, disk->serial);
+        }
+        std::this_thread::sleep_for(500ms);
+        auto node = node_of("USB\\VID_1209&PID_0001\\RZ0000000001");
+        auto path = path_of(letter, "probe.bin");
+        if (how.find("round trip") != how.npos) {
+          cable.set_round_trip(60ms);
+        }
+        if (how == "refused once") {
+          file_t open(path, GENERIC_WRITE, CREATE_ALWAYS);
+          std::vector<char> data(2 * MB);
+          DWORD wrote = 0;
+          WriteFile(open.get(), data.data(), 2 * MB, &wrote, nullptr);
+          std::array<wchar_t, MAX_PATH> name {};
+          PNP_VETO_TYPE veto = PNP_VetoTypeUnknown;
+          auto result = CM_Request_Device_EjectW(node, &veto, name.data(), name.size(), 0);
+          note("with the file open: result " + std::to_string(result) + ", veto " + std::to_string(veto));
+        } else if (how != "nothing open") {
+          note("write: " + write_file(path, 5, how.find("round trip") == how.npos ? 24 * MB : MB));
+        }
+        if (how.find("3 s") != how.npos) {
+          std::this_thread::sleep_for(3s);
+        }
+        if (how.find("volume flushed") != how.npos) {
+          auto from = clock_t_::now();
+          file_t volume(std::wstring(L"\\\\.\\") + letter + L":", GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING);
+          bool good = FlushFileBuffers(volume.get());
+          note("flush: " + std::to_string(good) + " after " + ms(since(from)));
+        }
+        if (how.find("file flushed") != how.npos) {
+          auto from = clock_t_::now();
+          file_t file(path, GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING);
+          bool good = FlushFileBuffers(file.get());
+          note("flush: " + std::to_string(good) + " after " + ms(since(from)));
+        }
+        ask_windows(node);
+        for (int look = 0; look < 3; ++look) {
+          note("after the eject: " + state_of(node) + ", our eject says " + std::to_string(static_cast<int>(usb::host_t().eject(port_of("1-2")))) + ", connection " + (cable.closed() ? "closed" : "open"));
+          std::this_thread::sleep_for(200ms);
+        }
+      }
+    }
+    bench.site.close();
+    return 0;
+  }
+
   int all() {
     std::thread([] {
       std::this_thread::sleep_for(RUN_LIMIT);
@@ -1242,6 +1344,9 @@ namespace {
 int main(int count, char **words) {
   if (count == 3 && words[1] == "--stay"s) {
     return stay(words[2]);
+  }
+  if (count == 2 && words[1] == "--probe"s) {
+    return probe();
   }
   return all();
 }
