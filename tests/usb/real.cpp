@@ -888,7 +888,7 @@ namespace {
   void cut_while_writing(bench_t &bench, std::shared_ptr<disk_t> disk, std::vector<std::unique_ptr<watch_t>> &watches) {
     part("connection cut in the middle of a write");
     cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-2");
-    auto letter = bench.ready(cable) ? wait_letter(disk->serial) : 0;
+    auto letter = bench.ready(cable) ? wait_letter(disk->serial) : L'\0';
     if (!check("plugged in for the cut", letter != 0, bench.why(cable))) {
       return;
     }
@@ -938,7 +938,7 @@ namespace {
     part("removed on the Windows side");
     {
       cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-2");
-      auto letter = bench.ready(cable) ? wait_letter(disk->serial) : 0;
+      auto letter = bench.ready(cable) ? wait_letter(disk->serial) : L'\0';
       if (!check("plugging in after the cut works", letter != 0, bench.why(cable))) {
         return;
       }
@@ -953,7 +953,7 @@ namespace {
       watches.push_back(std::make_unique<watch_t>("after it was unplugged by hand", port));
     }
     cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-2");
-    auto letter = bench.ready(cable) ? wait_letter(disk->serial) : 0;
+    auto letter = bench.ready(cable) ? wait_letter(disk->serial) : L'\0';
     if (!check("and plugging in again works", letter != 0, bench.why(cable))) {
       return;
     }
@@ -970,8 +970,8 @@ namespace {
     cable_t one(bench.site, std::make_shared<stick_t>(disk), "1-2");
     cable_t two(bench.site, std::make_shared<stick_t>(other), "1-3.1", "tablet");
     bool ready = bench.ready(one) && bench.ready(two, "tablet");
-    auto first = ready ? wait_letter(disk->serial) : 0;
-    auto second = ready ? wait_letter(other->serial) : 0;
+    auto first = ready ? wait_letter(disk->serial) : L'\0';
+    auto second = ready ? wait_letter(other->serial) : L'\0';
     if (!check("two sticks from two computers at once", first && second && first != second, bench.why(one) + bench.why(two, "tablet"))) {
       return;
     }
@@ -1012,7 +1012,7 @@ namespace {
     }
     check("four times in a row, right after it left", good, bench.why(*cable));
     note("ready again after " + times);
-    letter = good ? wait_letter(disk->serial) : 0;
+    letter = good ? wait_letter(disk->serial) : L'\0';
     check("and the disk works", letter && sum_of(path_of(letter, "large.bin")) == expected_sum(6, 5 * MB + 3));
     cable->cut();
     bench.let_go("then unplugged", disk->serial, "1-2");
@@ -1021,7 +1021,7 @@ namespace {
   void server_stop(bench_t &bench, std::shared_ptr<disk_t> disk, std::vector<std::unique_ptr<watch_t>> &watches) {
     part("server stop with a stick plugged in");
     cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-2");
-    auto letter = bench.ready(cable) ? wait_letter(disk->serial) : 0;
+    auto letter = bench.ready(cable) ? wait_letter(disk->serial) : L'\0';
     check("plugged in for the stop", letter != 0, bench.why(cable));
     auto port = recorded_port(bench.record, "1-2");
     auto from = clock_t_::now();
@@ -1085,12 +1085,12 @@ namespace {
     check("the other device can be unplugged by hand", ended.code == 0, ended.text);
   }
 
-  void speeds(bench_t &bench, std::shared_ptr<disk_t> disk) {
-    part("speed");
-    auto stick = std::make_shared<stick_t>(disk);
-    cable_t cable(bench.site, stick, "1-2");
-    auto letter = bench.ready(cable) ? wait_letter(disk->serial) : 0;
-    if (!check("plugged in for the speed test", letter != 0, bench.why(cable))) {
+  void speeds(bench_t &bench, std::shared_ptr<disk_t> disk, bool fast) {
+    std::string kind = fast ? "USB 3 stick" : "USB 2 stick";
+    part("speed, " + kind);
+    cable_t cable(bench.site, std::make_shared<stick_t>(disk, fast), "1-2");
+    auto letter = bench.ready(cable) ? wait_letter(disk->serial) : L'\0';
+    if (!check("plugged in for the speed test, " + kind, letter != 0, bench.why(cable))) {
       return;
     }
     auto path = path_of(letter, "speed.bin");
@@ -1104,15 +1104,15 @@ namespace {
       auto read = pace(path, false, 48 * MB, 5s);
       auto write = pace(path, true, 48 * MB, 5s);
       std::ostringstream line;
-      line << "SPEED " << way.count() << " ms round trip (really " << std::fixed << std::setprecision(1) << cable.round_trip() << " ms): read " << rate(read) << ", write " << rate(write) << ", largest transfer read " << disk->largest_read / 1024 << " KB, write " << disk->largest_write / 1024 << " KB, " << disk->orders - orders << " orders";
+      line << "SPEED " << kind << ", " << way.count() << " ms round trip (really " << std::fixed << std::setprecision(1) << cable.round_trip() << " ms): read " << rate(read) << ", write " << rate(write) << ", largest transfer read " << disk->largest_read / 1024 << " KB, write " << disk->largest_write / 1024 << " KB, " << disk->orders - orders << " orders";
       say(line.str());
-      check("reading and writing with " + std::to_string(way.count()) + " ms", read.error.empty() && write.error.empty(), read.error + write.error);
+      check(kind + ": reading and writing with " + std::to_string(way.count()) + " ms", read.error.empty() && write.error.empty(), read.error + write.error);
     }
     auto error = write_file(path_of(letter, "slow.bin"), 60, 300 << 10);
     auto from = clock_t_::now();
     auto done = bench.eject(cable.id);
     note("eject with 60 ms: answer after " + ms(since(from)));
-    check("a file written with 60 ms is complete after eject", error.empty() && done.status == 200 && on_stick(*disk, 60, 300 << 10), error + std::to_string(done.status) + " " + done.body);
+    check(kind + ": a file written with 60 ms is complete after eject", error.empty() && done.status == 200 && on_stick(*disk, 60, 300 << 10), error + std::to_string(done.status) + " " + done.body);
     cable.closed_within(5s);
   }
 
@@ -1129,14 +1129,14 @@ namespace {
                             20s);
     check("Windows enumerates it", there && gadget->largest_packet > 0);
     if (there) {
-      eventually([&] {
-        return gadget->configured > 0;
-      },
-                 20s);
       ULONG status = 0;
       ULONG problem = 0;
-      CM_Get_DevNode_Status(&status, &problem, node, 0);
-      note("class " + property(node, CM_DRP_CLASS) + ", service " + property(node, CM_DRP_SERVICE) + ", " + property(node, CM_DRP_DEVICEDESC) + ", problem " + std::to_string(problem) + ", configured " + std::to_string(gadget->configured) + " times, MTP questions " + std::to_string(gadget->questions));
+      bool talks = eventually([&] {
+        return gadget->questions > 1 && CM_Get_DevNode_Status(&status, &problem, node, 0) == CR_SUCCESS && (status & DN_STARTED);
+      },
+                              20s);
+      check("the MTP driver of Windows starts and talks to it", talks && problem == 0, "problem " + std::to_string(problem) + ", questions " + std::to_string(gadget->questions));
+      note("class " + property(node, CM_DRP_CLASS) + ", service " + property(node, CM_DRP_SERVICE) + ", " + property(node, CM_DRP_DEVICEDESC) + ", MTP questions " + std::to_string(gadget->questions));
     }
     auto forced = bench.eject(cable.id, true);
     check("and is unplugged again", forced.status == 200 && cable.closed_within(5s) && eventually([&] {
@@ -1213,7 +1213,7 @@ namespace {
       for (std::string how : {"nothing open", "just written", "just written, 3 s later", "just written, volume flushed", "just written, file flushed", "just written, 60 ms round trip", "refused once"}) {
         part(kind + ", " + how);
         cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-2");
-        auto letter = bench.ready(cable) ? wait_letter(disk->serial) : 0;
+        auto letter = bench.ready(cable) ? wait_letter(disk->serial) : L'\0';
         if (!letter) {
           note("no disk");
           continue;
@@ -1315,7 +1315,10 @@ namespace {
       });
       bench.open();
       step("speed", [&] {
-        speeds(bench, disk);
+        speeds(bench, disk, false);
+      });
+      step("speed of a USB 3 stick", [&] {
+        speeds(bench, disk, true);
       });
       step("the phone", [&] {
         phone(bench);

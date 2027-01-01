@@ -107,6 +107,14 @@ namespace usb_test {
     virtual void bulk(const packet_t &packet) = 0;
     virtual bool take_back(std::uint32_t number) = 0;
 
+    virtual std::uint32_t speed() const {
+      return 3;
+    }
+
+    virtual bytes_t capabilities() const {
+      return {};
+    }
+
     virtual bool special(const std::uint8_t *, bytes_t &) {
       return false;
     }
@@ -184,7 +192,7 @@ namespace usb_test {
       std::ranges::copy(busid, all.begin() + 264);
       put_big32(&all[296], 1);
       put_big32(&all[300], 2);
-      put_big32(&all[304], 3);
+      put_big32(&all[304], speed());
       put_big16(&all[308], device()[8] | device()[9] << 8);
       put_big16(&all[310], device()[10] | device()[11] << 8);
       put_big16(&all[312], device()[12] | device()[13] << 8);
@@ -226,6 +234,9 @@ namespace usb_test {
           case 3:
             reply = string_block(setup[2]);
             break;
+          case 15:
+            reply = capabilities();
+            break;
           default:
             break;
         }
@@ -237,7 +248,7 @@ namespace usb_test {
       } else if (setup[0] == 0x00 && setup[1] == 9) {
         ++configured;
         reset();
-      } else if (setup[1] != 11 && setup[1] != 1 && setup[1] != 3) {
+      } else if (setup[1] != 11 && setup[1] != 1 && setup[1] != 3 && setup[1] != 0x30 && setup[1] != 0x31) {
         good = false;
       }
       reply.resize(std::min<std::size_t>(reply.size(), packet.length));
@@ -268,8 +279,9 @@ namespace usb_test {
 
   class stick_t: public gadget_t {
   public:
-    explicit stick_t(std::shared_ptr<disk_t> disk):
-        disk(std::move(disk)) {
+    explicit stick_t(std::shared_ptr<disk_t> disk, bool fast = false):
+        disk(std::move(disk)),
+        fast(fast) {
     }
 
   private:
@@ -282,12 +294,22 @@ namespace usb_test {
 
     const bytes_t &device() const override {
       static const bytes_t block {18, 1, 0x00, 0x02, 0, 0, 0, 64, 0x09, 0x12, 0x01, 0x00, 0x00, 0x01, 1, 2, 3, 1};
-      return block;
+      static const bytes_t quick {18, 1, 0x00, 0x03, 0, 0, 0, 9, 0x09, 0x12, 0x01, 0x00, 0x00, 0x01, 1, 2, 3, 1};
+      return fast ? quick : block;
+    }
+
+    std::uint32_t speed() const override {
+      return fast ? 5 : 3;
+    }
+
+    bytes_t capabilities() const override {
+      return fast ? bytes_t {5, 15, 22, 0, 2, 7, 16, 2, 2, 0, 0, 0, 10, 16, 3, 0, 0x0e, 0, 1, 10, 0xff, 0x07} : bytes_t {};
     }
 
     const bytes_t &config() const override {
       static const bytes_t block {9, 2, 32, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 2, 8, 6, 0x50, 0, 7, 5, 0x81, 2, 0x00, 0x02, 0, 7, 5, 0x02, 2, 0x00, 0x02, 0};
-      return block;
+      static const bytes_t quick {9, 2, 44, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 2, 8, 6, 0x50, 0, 7, 5, 0x81, 2, 0x00, 0x04, 0, 6, 48, 15, 0, 0, 0, 7, 5, 0x02, 2, 0x00, 0x04, 0, 6, 48, 15, 0, 0, 0};
+      return fast ? quick : block;
     }
 
     std::string text(int number) const override {
@@ -492,6 +514,7 @@ namespace usb_test {
     }
 
     std::shared_ptr<disk_t> disk;
+    const bool fast;
     std::deque<packet_t> reads;
     state_e state = state_e::ready;
     bool stalled_in = false;
@@ -542,28 +565,87 @@ namespace usb_test {
              }) > 0;
     }
 
+    static void add16(bytes_t &all, std::uint32_t value) {
+      all.push_back(static_cast<std::uint8_t>(value));
+      all.push_back(static_cast<std::uint8_t>(value >> 8));
+    }
+
+    static void add32(bytes_t &all, std::uint32_t value) {
+      add16(all, value & 0xffff);
+      add16(all, value >> 16);
+    }
+
+    static void add_list(bytes_t &all, const std::vector<std::uint32_t> &values) {
+      add32(all, static_cast<std::uint32_t>(values.size()));
+      for (auto value : values) {
+        add16(all, value);
+      }
+    }
+
+    static void add_text(bytes_t &all, const std::string &words) {
+      all.push_back(static_cast<std::uint8_t>(words.size() + 1));
+      for (char letter : words) {
+        add16(all, static_cast<std::uint8_t>(letter));
+      }
+      add16(all, 0);
+    }
+
+    bytes_t about() const {
+      bytes_t all;
+      add16(all, 100);
+      add32(all, 6);
+      add16(all, 100);
+      add_text(all, "microsoft.com: 1.0;");
+      add16(all, 0);
+      add_list(all, {0x1001, 0x1002, 0x1003, 0x1004, 0x1005, 0x1007});
+      add_list(all, {});
+      add_list(all, {});
+      add_list(all, {});
+      add_list(all, {0x3000, 0x3001});
+      add_text(all, "Test");
+      add_text(all, "Software Phone");
+      add_text(all, "1.0");
+      add_text(all, serial);
+      return all;
+    }
+
+    void queue(std::uint32_t kind, std::uint32_t code, const std::uint8_t *number, const bytes_t &data = {}) {
+      bytes_t all;
+      add32(all, static_cast<std::uint32_t>(12 + data.size()));
+      add16(all, kind);
+      add16(all, code);
+      all.insert(all.end(), number, number + 4);
+      all.insert(all.end(), data.begin(), data.end());
+      answers.push_back(std::move(all));
+    }
+
     void bulk(const packet_t &packet) override {
       if (packet.in) {
         reads.push_back(packet);
       } else {
         if (packet.length >= 12 && packet.data[4] == 1) {
-          bytes_t told(packet.data, packet.data + 12);
-          put_little32(&told[0], 12);
-          told[4] = 3;
-          told[6] = 0x05;
-          told[7] = 0x20;
-          answers.push_back(std::move(told));
+          auto code = std::uint32_t(packet.data[6]) | std::uint32_t(packet.data[7]) << 8;
+          bool known = code >= 0x1001 && code <= 0x1004;
+          if (code == 0x1001) {
+            queue(2, code, packet.data + 8, about());
+          } else if (code == 0x1004) {
+            queue(2, code, packet.data + 8, bytes_t(4));
+          }
+          queue(3, known ? 0x2001 : 0x2005, packet.data + 8);
           ++questions;
         }
         answer(packet.number, 0, nullptr, packet.length, false);
       }
-      auto one = std::ranges::find(reads, 1, &packet_t::endpoint);
-      if (one != reads.end() && !answers.empty()) {
-        auto told = std::move(answers.front());
+      for (auto one = std::ranges::find(reads, 1, &packet_t::endpoint); one != reads.end() && !answers.empty(); one = std::ranges::find(reads, 1, &packet_t::endpoint)) {
+        auto &told = answers.front();
         auto asked = *one;
-        answers.pop_front();
+        auto part = std::min<std::uint32_t>(asked.length, static_cast<std::uint32_t>(told.size()));
         reads.erase(one);
-        answer(asked.number, 0, told.data(), std::min<std::uint32_t>(asked.length, told.size()), true);
+        answer(asked.number, 0, told.data(), part, true);
+        told.erase(told.begin(), told.begin() + part);
+        if (told.empty()) {
+          answers.pop_front();
+        }
       }
     }
 
