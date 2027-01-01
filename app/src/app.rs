@@ -1,7 +1,7 @@
 use crate::api::{Code, Library, Problem};
 use crate::config::{Applied, Config, Remap, Step};
 use crate::covers::Cover;
-use crate::device::Device;
+use crate::device::{Device, UsbDriver};
 use crate::http::{Address, Fingerprint};
 use crate::pages;
 use crate::program::Program;
@@ -108,6 +108,7 @@ pub struct App {
     pub page: Page,
     pub config: Config,
     pub devices: Vec<Device>,
+    pub usb_driver: UsbDriver,
     pub library: Library,
     pub log: String,
     pub log_find: String,
@@ -166,6 +167,7 @@ impl App {
             page: Page::Home,
             config: Config::default(),
             devices: Vec::new(),
+            usb_driver: UsbDriver::default(),
             library: Library::default(),
             log: String::new(),
             log_find: String::new(),
@@ -480,6 +482,7 @@ impl App {
                     self.devices = devices;
                     self.answered();
                 }
+                News::UsbDriver(driver) => self.usb_driver = driver,
                 News::Library(library) => self.library = library,
                 News::Log(log) => self.log = log,
                 News::Code(code) => self.pairing.code = Some((code, Instant::now())),

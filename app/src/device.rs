@@ -1,7 +1,8 @@
 use crate::config::flag;
 use serde_json::{Value, json};
 
-pub const ALL: u32 = 0x071F_1F00;
+pub const ALL: u32 = 0x073F_1F00;
+pub const USB: u32 = 0x0020_0000;
 pub const WATCH: u32 = 0x0300_0000;
 const LIST: u32 = 0x0100_0000;
 const VIEW: u32 = 0x0200_0000;
@@ -72,6 +73,12 @@ pub const GROUPS: [Group; 3] = [
                 "The ones for your devices in Settings.",
                 0,
             ),
+            right(
+                USB,
+                "Plug its USB devices into this PC",
+                "It can then act as any USB device here, even a keyboard. Only for devices you trust.",
+                0,
+            ),
         ],
     },
     Group {
@@ -106,6 +113,36 @@ impl Right {
             self.note
         } else {
             ""
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum UsbDriver {
+    #[default]
+    Unknown,
+    Ready,
+    Missing,
+    Broken,
+}
+
+impl UsbDriver {
+    pub const PAGE: &str = "https://github.com/vadimgrn/usbip-win2/releases/latest";
+
+    pub fn read(reply: &Value) -> Self {
+        match reply.get("usb_driver").and_then(Value::as_str) {
+            Some("ready") => Self::Ready,
+            Some("missing") => Self::Missing,
+            Some("broken") => Self::Broken,
+            _ => Self::Unknown,
+        }
+    }
+
+    pub fn problem(self) -> Option<&'static str> {
+        match self {
+            Self::Unknown | Self::Ready => None,
+            Self::Missing => Some("USB devices need the free USB driver on this PC."),
+            Self::Broken => Some("The USB driver on this PC is too old or not installed right."),
         }
     }
 }
