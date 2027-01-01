@@ -788,6 +788,18 @@ namespace {
     return {double(moved) / MB * 1000 / std::max<double>(1, since(from)), ""};
   }
 
+  pace_t copy(const std::wstring &from, const std::wstring &to, std::uint64_t size) {
+    auto start = clock_t_::now();
+    if (!CopyFileW(from.c_str(), to.c_str(), FALSE)) {
+      return {0, error_text(GetLastError())};
+    }
+    file_t file(to, GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING);
+    if (!file || !FlushFileBuffers(file.get())) {
+      return {0, error_text(GetLastError())};
+    }
+    return {double(size) / MB * 1000 / std::max<double>(1, since(start)), ""};
+  }
+
   std::string rate(const pace_t &pace) {
     std::ostringstream out;
     out << std::fixed << std::setprecision(pace.speed < 10 ? 2 : 0) << pace.speed << " MB/s";
@@ -1176,6 +1188,16 @@ namespace {
       line << "SPEED " << kind << ", " << way.count() << " ms round trip (really " << std::fixed << std::setprecision(1) << cable.round_trip() << " ms): read " << rate(read) << ", write " << rate(write) << ", " << seen(*disk) << ", " << disk->orders - orders << " orders";
       say(line.str());
       check(kind + ": reading and writing with " + std::to_string(way.count()) + " ms", read.error.empty() && write.error.empty(), read.error + write.error);
+      if (way == 20ms) {
+        disk->largest_read = 0;
+        disk->largest_write = 0;
+        auto here = (bench.folder / "copy.bin").wstring();
+        constexpr std::uint64_t size = 5 * MB + 3;
+        auto out = copy(path_of(letter, "large.bin"), here, size);
+        auto back = copy(here, path_of(letter, "copied.bin"), size);
+        say("SPEED " + kind + ", 20 ms round trip, Windows copies a 5 MB file: from the stick " + rate(out) + ", to the stick " + rate(back) + ", " + seen(*disk));
+        check(kind + ": both copies are right", sum_of(here) == expected_sum(6, size) && on_stick(*disk, 6, size) && sum_of(path_of(letter, "copied.bin")) == expected_sum(6, size), out.error + back.error);
+      }
     }
     auto error = write_file(path_of(letter, "slow.bin"), 60, 300 << 10);
     auto from = clock_t_::now();

@@ -580,6 +580,7 @@ namespace {
     unsigned short port = 0;
     std::mutex mutex;
     std::vector<std::string> problems;
+    std::atomic<std::uint64_t> sent {0};
   };
 }
 
@@ -736,8 +737,7 @@ TEST_F(UsbTest, MovesMoreThan200MegabytesBothWays) {
 
 TEST_F(UsbTest, SlowReaderHoldsTheDriverBack) {
   constexpr std::uint64_t size = 96ULL << 20;
-  std::atomic<std::uint64_t> sent {0};
-  driver->traffic = [&sent](tcp::socket &socket) {
+  driver->traffic = [this](tcp::socket &socket) {
     duplex(socket, 5, size, 0, &sent);
   };
   begin();
@@ -906,8 +906,7 @@ TEST_F(UsbTest, OnlyTheSystemMayConnect) {
 }
 
 TEST_F(UsbTest, RightRemovedDuringATransfer) {
-  std::atomic<std::uint64_t> sent {0};
-  driver->traffic = [&sent](tcp::socket &socket) {
+  driver->traffic = [this](tcp::socket &socket) {
     duplex(socket, 1, 4ULL << 30, 4ULL << 30, &sent);
   };
   begin();
@@ -990,8 +989,7 @@ TEST_F(UsbTest, EightAtOnceAndNotNine) {
 }
 
 TEST_F(UsbTest, StopDuringTransfers) {
-  std::atomic<std::uint64_t> sent {0};
-  driver->traffic = [&sent](tcp::socket &socket) {
+  driver->traffic = [this](tcp::socket &socket) {
     duplex(socket, 1, 4ULL << 30, 4ULL << 30, &sent);
   };
   begin();
