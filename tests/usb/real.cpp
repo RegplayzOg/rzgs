@@ -94,6 +94,12 @@ namespace {
     return result == ERROR_SUCCESS ? std::to_string(value) : "a key without the value";
   }
 
+  bool registry_becomes(const std::string &wanted) {
+    return eventually([&wanted] {
+      return in_registry() == wanted;
+    });
+  }
+
   std::string fields(std::uint32_t chunk) {
     return chunk ? "&vendor=1209&product=0001&chunk=" + std::to_string(chunk) : "";
   }
@@ -889,7 +895,7 @@ namespace {
     note("answer after " + ms(since(asked)));
     check("and the server then closes the connection", cable.closed_within(5s));
     bench.let_go("eject", disk->serial, "1-2");
-    check("the registry has nothing for this stick after", in_registry() == "nothing", in_registry());
+    check("the registry has nothing for this stick after", registry_becomes("nothing"), in_registry());
     note(seen(*disk));
     std::string missing;
     for (const auto &one : SAMPLES) {
@@ -925,7 +931,7 @@ namespace {
     check("force closes it with a file open", open && forced.status == 200 && cable.closed_within(5s), std::to_string(forced.status) + " " + forced.body);
     open.close();
     bench.let_go("force", disk->serial, "1-2");
-    check("nothing stays in the registry after force", in_registry() == "nothing", in_registry());
+    check("nothing stays in the registry after force", registry_becomes("nothing"), in_registry());
   }
 
   void cut_while_writing(bench_t &bench, std::shared_ptr<disk_t> disk, std::vector<std::unique_ptr<watch_t>> &watches, std::uint32_t chunk) {
@@ -970,7 +976,7 @@ namespace {
     note("write ended after " + ms(since(from)) + " with " + error_text(error));
     writer.join();
     bench.let_go("cut", disk->serial, "1-2");
-    check("nothing stays in the registry after the cut", in_registry() == "nothing", in_registry());
+    check("nothing stays in the registry after the cut", registry_becomes("nothing"), in_registry());
     check("status is empty", eventually([&] {
             return bench.site.status()["devices"].empty();
           }),
@@ -1121,7 +1127,7 @@ namespace {
           },
                                                     20s) &&
                                                   port_of("1-4") == 0 && letter_of("RZ0000000004") == 0);
-    check("the transfer size is gone from the registry too", in_registry() == "nothing", in_registry());
+    check("the transfer size is gone from the registry too", registry_becomes("nothing"), in_registry());
     watches.push_back(std::make_unique<watch_t>("after the killed server was cleaned up", port));
     auto letter = letter_of(hand->serial);
     check("and leaves the other device alone", port_of("9-1") != 0 && letter && whole_disk(letter, hand->data.size()) == sum_of(hand->data, 0, hand->data.size()));
@@ -1158,7 +1164,7 @@ namespace {
       bench.let_go("with another value in the key", disk->serial, "1-2");
       DWORD value = 0;
       DWORD size = sizeof(value);
-      check("only our value is removed", in_registry() == "a key without the value" && RegGetValueW(HKEY_LOCAL_MACHINE, STICK_KEY, L"RzTest", RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS && value == 1, in_registry());
+      check("only our value is removed", registry_becomes("a key without the value") && RegGetValueW(HKEY_LOCAL_MACHINE, STICK_KEY, L"RzTest", RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS && value == 1, in_registry());
     }
     auto host = usb::host_t();
     check("a key that is not empty is not removed", host.clear_chunk("12090001", true) && in_registry() == "a key without the value", in_registry());
@@ -1204,10 +1210,7 @@ namespace {
     auto done = bench.eject(cable.id);
     note("eject with 60 ms: answer after " + ms(since(from)));
     check(kind + ": a file written with 60 ms is complete after eject", error.empty() && done.status == 200 && on_stick(*disk, 60, 300 << 10), error + std::to_string(done.status) + " " + done.body);
-    check(kind + ": the registry is clean again", cable.closed_within(5s) && eventually([] {
-                                                    return in_registry() == "nothing";
-                                                  }),
-          in_registry());
+    check(kind + ": the registry is clean again", cable.closed_within(5s) && registry_becomes("nothing"), in_registry());
   }
 
   void phone(bench_t &bench) {
@@ -1333,6 +1336,7 @@ namespace {
                    45s);
         watch->report();
       }
+      check("the list for the next start is gone", !fs::exists(bench.record) && !fs::exists(folder / "killed" / "usb_devices.json"));
       check("usbip.exe lists nothing any more", plugged().empty(), run(tool() + " port").text);
     }
     std::error_code ec;

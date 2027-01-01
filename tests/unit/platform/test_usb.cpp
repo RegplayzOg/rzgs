@@ -1280,6 +1280,56 @@ TEST_F(UsbTest, TakenOutOnTheWindowsSide) {
   EXPECT_TRUE(clean());
 }
 
+TEST_F(UsbTest, RecordFileOpenElsewhere) {
+  auto hold = [this] {
+    return CreateFileW(record.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+  };
+  begin();
+  auto device = plug("1-2");
+  ASSERT_TRUE(eventually([&] {
+    return is_ready(id);
+  }));
+  auto other = hold();
+  ASSERT_NE(other, INVALID_HANDLE_VALUE);
+  device.reset();
+  ASSERT_TRUE(eventually([this] {
+    return driver->plugged() == 0 && driver->waiting() == 0;
+  }));
+  std::this_thread::sleep_for(100ms);
+  CloseHandle(other);
+  EXPECT_TRUE(clean());
+  {
+    std::lock_guard lock(mutex);
+    EXPECT_TRUE(problems.empty());
+  }
+
+  device = plug("1-2");
+  ASSERT_TRUE(eventually([&] {
+    return is_ready(id);
+  }));
+  other = hold();
+  ASSERT_NE(other, INVALID_HANDLE_VALUE);
+  device.reset();
+  EXPECT_TRUE(eventually([this] {
+    std::lock_guard lock(mutex);
+    return problems.size() == 1;
+  }));
+  EXPECT_TRUE(fs::exists(record));
+  CloseHandle(other);
+  device = plug("1-3");
+  ASSERT_TRUE(eventually([&] {
+    return is_ready(id);
+  }));
+  {
+    std::ifstream in(record);
+    std::string text(std::istreambuf_iterator<char>(in), {});
+    EXPECT_NE(text.find("1-3"), std::string::npos);
+    EXPECT_EQ(text.find("1-2"), std::string::npos);
+  }
+  device.reset();
+  EXPECT_TRUE(clean());
+}
+
 TEST_F(UsbTest, TransferSizeFields) {
   begin();
   for (auto more : {

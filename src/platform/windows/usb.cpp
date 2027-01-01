@@ -34,6 +34,8 @@ namespace usb {
     constexpr std::size_t MAX_SLOTS = 16;
     constexpr std::size_t MAX_RECORDS = 64;
     constexpr std::size_t MAX_FAILED = 16;
+    constexpr int SAVE_ATTEMPTS = 12;
+    constexpr auto SAVE_PAUSE = 25ms;
     constexpr std::size_t BUFFER = 64 << 10;
     constexpr std::uint32_t USUAL_CHUNK = 64 << 10;
     constexpr std::uint32_t MAX_CHUNK = 1 << 20;
@@ -461,69 +463,62 @@ namespace usb {
 
     class record_t {
     public:
-      explicit record_t(fs::path file):
-          file(std::move(file)) {
+      explicit record_t(fs::path path):
+          file(std::move(path)),
+          all(load()) {
       }
 
       std::vector<place_t> places() {
         std::lock_guard lock(mutex);
-        return load().places;
+        return all.places;
       }
 
       std::vector<written_t> chunks() {
         std::lock_guard lock(mutex);
-        return load().chunks;
+        return all.chunks;
       }
 
       bool add(const place_t &place) {
         std::lock_guard lock(mutex);
-        auto all = load();
-        if (std::ranges::find(all.places, place) != all.places.end()) {
-          return true;
+        if (std::ranges::find(all.places, place) == all.places.end()) {
+          if (all.places.size() >= MAX_RECORDS) {
+            all.places.erase(all.places.begin());
+          }
+          all.places.push_back(place);
         }
-        if (all.places.size() >= MAX_RECORDS) {
-          all.places.erase(all.places.begin());
-        }
-        all.places.push_back(place);
-        return save(all);
+        return save();
       }
 
-      void remove(const place_t &place) {
+      bool remove(const place_t &place) {
         std::lock_guard lock(mutex);
-        auto all = load();
-        if (std::erase(all.places, place) > 0) {
-          save(all);
-        }
+        std::erase(all.places, place);
+        return save();
       }
 
-      void clear_places() {
+      bool clear_places() {
         std::lock_guard lock(mutex);
-        auto all = load();
         all.places.clear();
-        save(all);
+        return save();
       }
 
       bool add(const written_t &chunk) {
         std::lock_guard lock(mutex);
-        auto all = load();
-        std::erase_if(all.chunks, [&chunk](const written_t &one) {
-          return one.model == chunk.model;
-        });
+        forget(chunk.model);
         if (all.chunks.size() >= MAX_RECORDS) {
           return false;
         }
         all.chunks.push_back(chunk);
-        return save(all);
+        if (!save()) {
+          forget(chunk.model);
+          return false;
+        }
+        return true;
       }
 
-      void remove_chunk(const std::string &model) {
+      bool remove_chunk(const std::string &model) {
         std::lock_guard lock(mutex);
-        auto all = load();
-        if (std::erase_if(all.chunks, [&model](const written_t &one) {
-              return one.model == model;
-            }) > 0) {
-          save(all);
-        }
+        forget(model);
+        return save();
       }
 
     private:
@@ -531,6 +526,12 @@ namespace usb {
         std::vector<place_t> places;
         std::vector<written_t> chunks;
       };
+
+      void forget(const std::string &model) {
+        std::erase_if(all.chunks, [&model](const written_t &one) {
+          return one.model == model;
+        });
+      }
 
       all_t load() const {
         all_t all;
@@ -567,12 +568,21 @@ namespace usb {
         return all;
       }
 
-      bool save(const all_t &all) const {
-        if (file.empty()) {
-          return false;
+      bool save() const {
+        for (int attempt = 0; attempt < SAVE_ATTEMPTS && !file.empty(); ++attempt) {
+          if (attempt) {
+            std::this_thread::sleep_for(SAVE_PAUSE);
+          }
+          if (write()) {
+            return true;
+          }
         }
-        std::error_code ec;
+        return false;
+      }
+
+      bool write() const {
         if (all.places.empty() && all.chunks.empty()) {
+          std::error_code ec;
           fs::remove(file, ec);
           return !ec;
         }
@@ -596,8 +606,9 @@ namespace usb {
         return MoveFileExW(fresh.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
       }
 
-      fs::path file;
+      const fs::path file;
       std::mutex mutex;
+      all_t all;
     };
 
     class chunks_t {
@@ -684,7 +695,9 @@ namespace usb {
           log("USB: a larger transfer size could not be removed");
           return;
         }
-        record.remove_chunk(chunk.model);
+        if (!record.remove_chunk(chunk.model)) {
+          log("USB: the list of plugged in devices could not be saved");
+        }
         mine.erase(one);
       }
 
@@ -944,6 +957,12 @@ namespace usb {
         }
       }
 
+      void check_saved(bool saved) const {
+        if (!saved) {
+          log(true, "USB: the list of plugged in devices could not be saved");
+        }
+      }
+
       void halt() {
         guard.reset();
         io.stop();
@@ -1156,7 +1175,7 @@ namespace usb {
         }
         auto driver = look();
         if (driver.state == "missing") {
-          record.clear_places();
+          check_saved(record.clear_places());
           return;
         }
         if (driver.state != "ready") {
@@ -1164,7 +1183,7 @@ namespace usb {
         }
         for (const auto &place : left) {
           if (undo(driver, place, 0, nullptr)) {
-            record.remove(place);
+            check_saved(record.remove(place));
           } else {
             log(true, "USB: a device left from last time could not be removed");
           }
@@ -1268,9 +1287,7 @@ namespace usb {
           return;
         }
         place_t place {mine.port(), device->busid};
-        if (!record.add(place)) {
-          log(true, "USB: the list of plugged in devices could not be saved");
-        }
+        check_saved(record.add(place));
         auto head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: rz-usb\r\nConnection: Upgrade\r\nX-Usb-Id: " + device->id + "\r\n\r\n";
         auto pipe = std::make_shared<pipe_t>(io, stream, std::move(acceptor), std::move(head), options.host->system_pid(), options.limits.goodbye, [hub = weak_from_this(), one = std::weak_ptr(device)] {
           auto self = hub.lock();
@@ -1291,7 +1308,7 @@ namespace usb {
         }
         if (late) {
           pipe.reset();
-          record.remove(place);
+          check_saved(record.remove(place));
           refuse(std::move(stream), 403, "not_allowed");
           return;
         }
@@ -1322,7 +1339,7 @@ namespace usb {
           log(true, "USB: another program on this PC tried to use a device connection and was refused");
         }
         if (undo(driver, place, port, pipe)) {
-          record.remove(place);
+          check_saved(record.remove(place));
         } else {
           log(true, "USB: a device could not be unplugged cleanly");
         }

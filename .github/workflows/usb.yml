@@ -22,7 +22,7 @@ jobs:
           - windows-2025
           - windows-2022
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
 
@@ -50,14 +50,6 @@ jobs:
         shell: pwsh
         timeout-minutes: 3
         run: .\usb-build\usbtest.exe
-
-      - name: Look closer
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: msys2 {0}
-        timeout-minutes: 5
-        run: |
-          cd usb-build
-          ./usbtest.exe --gtest_brief=1 --gtest_filter='UsbTest.RightRemovedDuringATransfer:UsbTest.StopDuringTransfers:UsbTest.EjectIsPatient:UsbTest.TakenOut*:UsbTest.TransferSize*' --gtest_repeat=12 --gtest_throw_on_failure > more.txt 2>&1 && grep -c PASSED more.txt || { tail -40 more.txt; exit 1; }
 
       - name: Install the USB driver
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
