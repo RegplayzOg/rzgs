@@ -1,5 +1,5 @@
 use crate::config::{Applied, Config};
-use crate::device::Device;
+use crate::device::{Device, UsbDriver};
 use crate::http::{self, Address, Fault, Fingerprint, Reply, Request};
 use crate::program::Program;
 use serde_json::{Value, json};
@@ -100,6 +100,7 @@ pub struct Host {
     pub trusted: Option<Fingerprint>,
     cookie: Option<String>,
     login: Option<(String, String)>,
+    pub usb_driver: UsbDriver,
 }
 
 type Outcome<T> = Result<T, Problem>;
@@ -111,6 +112,7 @@ impl Host {
             trusted,
             cookie: None,
             login: None,
+            usb_driver: UsbDriver::default(),
         }
     }
 
@@ -269,6 +271,7 @@ impl Host {
 
     pub fn devices(&mut self) -> Outcome<Vec<Device>> {
         let reply = self.get("/api/clients/list")?;
+        self.usb_driver = UsbDriver::read(&reply);
         Ok(reply
             .get("named_certs")
             .and_then(Value::as_array)

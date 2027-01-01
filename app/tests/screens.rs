@@ -1,6 +1,7 @@
 mod support;
 
 use rzgs::app::{App, Page};
+use rzgs::device::UsbDriver;
 use rzgs::store::{Saved, Vault};
 use eframe::egui::{self, Role, accesskit};
 use egui_kittest::Harness;
@@ -331,6 +332,49 @@ fn turning_on_files_for_a_phone() {
     screen.press("Throw away");
     assert_eq!(screen.app().page, Page::Devices);
     assert_eq!(screen.fake.look(|state| state.devices[0]["perm"].clone()), json!(0x071F_1F00));
+}
+
+#[test]
+fn letting_a_laptop_plug_in_usb_devices() {
+    let mut screen = Screen::fresh();
+    screen.fake.change(|state| {
+        state.devices[1]["perm"] = json!(0x071F_1F00);
+        state.usb_driver = Some("missing");
+    });
+    screen.write("Username", "owner");
+    screen.write("Password", "p\"ass wörd");
+    screen.press("Sign in");
+    screen.press("Devices");
+    screen.press("Laptop");
+    assert!(screen.has("USB devices need the free USB driver on this PC."));
+    assert!(screen.has("even a keyboard"));
+    screen.press("Plug its USB devices into this PC");
+    screen.picture("20-usb-no-driver");
+    screen.press("Save");
+    assert_eq!(screen.fake.look(|state| state.devices[1]["perm"].clone()), json!(0x073F_1F00));
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let seen = opened.clone();
+    screen.harness.ctx.on_end_pass("opened", Arc::new(move |ui: &mut egui::Ui| {
+        ui.ctx().output(|output| {
+            for command in &output.commands {
+                if let egui::OutputCommand::OpenUrl(open) = command {
+                    seen.lock().unwrap().push(open.url.clone());
+                }
+            }
+        });
+    }));
+    screen.press("Get the driver");
+    assert_eq!(*opened.lock().unwrap(), [UsbDriver::PAGE]);
+}
+
+#[test]
+fn a_ready_usb_driver_is_not_mentioned() {
+    let mut screen = Screen::inside();
+    screen.press("Devices");
+    screen.press("Laptop");
+    assert!(screen.has("Plug its USB devices into this PC"));
+    assert!(!screen.has("USB driver"));
+    assert!(!screen.has("Get the driver"));
 }
 
 #[test]

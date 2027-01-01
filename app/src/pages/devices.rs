@@ -1,9 +1,9 @@
 use crate::app::{Act, App, Page};
-use crate::device::{ALL, GROUPS, WATCH};
+use crate::device::{ALL, GROUPS, USB, UsbDriver, WATCH};
 use crate::theme::*;
 use crate::widgets::*;
 use crate::worker::Task;
-use eframe::egui::{Align, Color32, FontId, Layout, Rect, RichText, Sense, Ui, vec2};
+use eframe::egui::{Align, Color32, FontId, Layout, OpenUrl, Rect, RichText, Sense, Ui, vec2};
 use std::time::Duration;
 
 const CODE_LIFE: Duration = Duration::from_secs(180);
@@ -66,6 +66,7 @@ pub fn one(app: &mut App, ui: &mut Ui) {
     }
     let windows = app.is_windows();
     let free = !app.busy();
+    let driver = app.usb_driver.problem();
     let Some((device, was)) = &mut app.device else {
         app.enter(Page::Devices);
         return;
@@ -116,6 +117,15 @@ pub fn one(app: &mut App, ui: &mut Ui) {
                     device.perm ^= right.bit;
                 }
             });
+            if right.bit == USB
+                && let Some(problem) = driver
+            {
+                row(ui, problem, "", 140.0, |ui| {
+                    if button(ui, "Get the driver", Tone::Quiet).clicked() {
+                        ui.ctx().open_url(OpenUrl::new_tab(UsbDriver::PAGE));
+                    }
+                });
+            }
         }
     }
     super::group(ui, "Screen and commands");
