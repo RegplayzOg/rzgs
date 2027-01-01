@@ -4,7 +4,7 @@ use rzgs::api::{Host, Problem};
 use rzgs::catalog::{self, Kind};
 use rzgs::config::{self, Step, line, read_steps, write_steps};
 use rzgs::covers;
-use rzgs::device::{ALL, Device, FILES};
+use rzgs::device::{ALL, Device, FILES, USB, UsbDriver};
 use rzgs::http::{Address, Fault, read_reply};
 use rzgs::program::Program;
 use rzgs::worker::{News, Task, Worker};
@@ -285,7 +285,7 @@ fn saving_a_device_changes_only_what_was_touched() {
     let mut expected = before;
     expected[0]["perm"] = json!(0x071F_1F00);
     assert_eq!(after, expected);
-    assert_eq!(device.perm, ALL);
+    assert_eq!(device.perm, ALL ^ USB);
     device.uuid = "gone".into();
     assert!(matches!(host.save_device(&device), Err(Problem::Refused(_))));
 }
@@ -300,6 +300,39 @@ fn rights_cover_everything_apollo_knows() {
         }
     }
     assert_eq!(all, ALL);
+    assert_eq!(ALL, 0x073F_1F00);
+}
+
+#[test]
+fn plugging_in_usb_devices_is_its_own_right() {
+    let fake = Fake::start();
+    let mut host = signed(&fake);
+    let mut phone = host.devices().unwrap().remove(0);
+    assert_eq!(phone.perm & USB, 0);
+    phone.perm |= FILES;
+    assert_eq!(phone.summary(), "Can control and open files");
+    phone.perm |= USB;
+    assert_eq!(phone.summary(), "Can do everything");
+    host.save_device(&phone).unwrap();
+    assert_eq!(host.devices().unwrap()[0].perm, 0x073F_1F00);
+}
+
+#[test]
+fn the_usb_driver_state_comes_with_the_devices() {
+    let fake = Fake::start();
+    let mut host = signed(&fake);
+    for (sent, wanted, shown) in [
+        (Some("ready"), UsbDriver::Ready, false),
+        (Some("missing"), UsbDriver::Missing, true),
+        (Some("broken"), UsbDriver::Broken, true),
+        (Some("something new"), UsbDriver::Unknown, false),
+        (None, UsbDriver::Unknown, false),
+    ] {
+        fake.change(|state| state.usb_driver = sent);
+        host.devices().unwrap();
+        assert_eq!(host.usb_driver, wanted);
+        assert_eq!(wanted.problem().is_some(), shown);
+    }
 }
 
 #[test]

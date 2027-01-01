@@ -32,6 +32,7 @@ pub struct State {
     pub forbidden: bool,
     pub pin: String,
     pub restored: usize,
+    pub usb_driver: Option<&'static str>,
 }
 
 #[derive(Clone)]
@@ -261,9 +262,16 @@ impl State {
                     "status": true, "live": live, "next": next, "restart": self.restart_needed()
                 }))
             }
-            ("GET", "/api/clients/list") => good(json!({
-                "named_certs": self.devices, "platform": "windows", "status": true
-            })),
+            ("GET", "/api/clients/list") => {
+                let mut reply = json!({
+                    "named_certs": self.devices, "platform": "windows", "status": true
+                });
+                if let Some(driver) = self.usb_driver {
+                    reply["usb_driver"] = json!(driver);
+                    reply["usb_driver_version"] = json!("");
+                }
+                good(reply)
+            }
             ("POST", "/api/clients/update") => {
                 let commands = |key: &str| -> Value {
                     json!(
@@ -279,7 +287,7 @@ impl State {
                     device["name"] = json!(word("name"));
                     device["display_mode"] = json!(word("display_mode"));
                     device["perm"] = json!(
-                        sent.get("perm").and_then(Value::as_u64).unwrap_or(0) & 0x071F_1F00
+                        sent.get("perm").and_then(Value::as_u64).unwrap_or(0) & 0x073F_1F00
                     );
                     device["enable_legacy_ordering"] =
                         json!(sent.get("enable_legacy_ordering").and_then(Value::as_bool).unwrap_or(true));
@@ -456,7 +464,7 @@ impl Fake {
                 cookie: None,
                 devices: vec![
                     device("phone-1", "My Phone", 0x0713_1F00, true),
-                    device("laptop-1", "Laptop", 0x071F_1F00, false),
+                    device("laptop-1", "Laptop", 0x073F_1F00, false),
                     device("tv-1", "", 0x0300_0000, false),
                 ],
                 apps: vec![
@@ -488,6 +496,7 @@ impl Fake {
                 forbidden: false,
                 pin: "1234".into(),
                 restored: 0,
+                usb_driver: Some("ready"),
             })),
         };
         fake.change(|state| state.active = parse(&state.file));

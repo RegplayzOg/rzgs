@@ -1,7 +1,7 @@
 use crate::api::{Code, Host, Library, Problem};
 use crate::config::{Applied, Config};
 use crate::covers::{self, Cover};
-use crate::device::Device;
+use crate::device::{Device, UsbDriver};
 use crate::http::{Address, Fingerprint};
 use crate::program::Program;
 use std::collections::BTreeMap;
@@ -67,6 +67,7 @@ pub enum News {
     Config(Config),
     Applied(Option<Applied>),
     Devices(Vec<Device>),
+    UsbDriver(UsbDriver),
     Library(Library),
     Log(String),
     Code(Code),
@@ -185,6 +186,7 @@ fn run(slot: &mut Option<Host>, task: &Task, say: &dyn Fn(News)) -> Result<(), P
         Task::Watch => {
             let (devices, library) = host.watch()?;
             say(News::Devices(devices));
+            say(News::UsbDriver(host.usb_driver));
             say(News::Library(library));
         }
         Task::SaveConfig(changes) => {
@@ -272,6 +274,7 @@ fn run(slot: &mut Option<Host>, task: &Task, say: &dyn Fn(News)) -> Result<(), P
 fn everything(host: &mut Host, say: &dyn Fn(News)) -> Result<(), Problem> {
     say(News::Config(host.config()?));
     say(News::Devices(host.devices()?));
+    say(News::UsbDriver(host.usb_driver));
     say(News::Library(host.library()?));
     say(News::Log(host.log()?));
     Ok(())
