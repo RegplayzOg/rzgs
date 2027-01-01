@@ -1,0 +1,73 @@
+name: USB driver
+
+on:
+  push:
+    branches:
+      - usb-driver-test
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: usb-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  driver:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-2025
+          - windows-2022
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Get the libraries
+        shell: pwsh
+        run: git submodule update --init --depth 1 third-party/Simple-Web-Server third-party/googletest
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ucrt64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-openssl
+
+      - name: Build
+        id: build
+        shell: msys2 {0}
+        run: bash .github/usb-build.sh
+
+      - name: Tests with a stand-in for the driver
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        timeout-minutes: 3
+        run: .\usb-build\usbtest.exe
+
+      - name: Install the USB driver
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        timeout-minutes: 6
+        run: ./.github/usb-driver.ps1
+
+      - name: Tests with the real driver
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        timeout-minutes: 10
+        run: .\usb-build\usbreal.exe
+
+      - name: What Windows says
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          Get-WinEvent -FilterHashtable @{ LogName = "System"; StartTime = (Get-Date).AddMinutes(-15); Level = 1, 2, 3 } -ErrorAction SilentlyContinue | Select-Object -First 60 TimeCreated, ProviderName, Id, Message | Format-Table -AutoSize -Wrap
+          Get-ChildItem $env:windir\Minidump, $env:windir\LiveKernelReports -Recurse -File -ErrorAction SilentlyContinue | Format-Table FullName, Length
+          exit 0

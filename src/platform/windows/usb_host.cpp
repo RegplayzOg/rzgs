@@ -26,6 +26,8 @@ namespace usb {
     namespace fs = std::filesystem;
 
     constexpr wchar_t ENTRY[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{199505b0-b93d-4521-a8c7-897818e0205a}_is1";
+    constexpr wchar_t CHUNKS[] = L"SYSTEM\\CurrentControlSet\\Control\\usbstor";
+    constexpr wchar_t CHUNK[] = L"MaximumTransferLength";
     constexpr std::size_t MAX_BUSID = 31;
     constexpr std::size_t MAX_NAME = 120;
     constexpr std::size_t MAX_OUTPUT = 256 << 10;
@@ -40,6 +42,34 @@ namespace usb {
         return {};
       }
       return value.data();
+    }
+
+    class key_t {
+    public:
+      key_t() = default;
+      key_t(const key_t &) = delete;
+      key_t &operator=(const key_t &) = delete;
+
+      ~key_t() {
+        if (key) {
+          RegCloseKey(key);
+        }
+      }
+
+      HKEY *to() {
+        return &key;
+      }
+
+      HKEY get() const {
+        return key;
+      }
+
+    private:
+      HKEY key = nullptr;
+    };
+
+    std::wstring chunk_path(const std::string &model) {
+      return std::wstring(CHUNKS) + L'\\' + std::wstring(model.begin(), model.end());
     }
 
     fs::path programs() {
@@ -223,6 +253,64 @@ namespace usb {
     return removal_e::in_use;
   }
 
+  bool host_t::released(int port) {
+    auto node = plugged_node(port);
+    ULONG status = 0;
+    ULONG problem = 0;
+    return node && CM_Get_DevNode_Status(&status, &problem, *node, 0) == CR_SUCCESS && (status & DN_HAS_PROBLEM) && problem == CM_PROB_HELD_FOR_EJECT;
+  }
+
+  chunk_t host_t::chunk(const std::string &model) {
+    chunk_t found;
+    key_t key;
+    if (!valid_model(model) || RegOpenKeyExW(HKEY_LOCAL_MACHINE, chunk_path(model).c_str(), 0, KEY_QUERY_VALUE, key.to()) != ERROR_SUCCESS) {
+      return found;
+    }
+    found.key = true;
+    DWORD type = 0;
+    DWORD bytes = 0;
+    DWORD size = sizeof(bytes);
+    auto result = RegQueryValueExW(key.get(), CHUNK, nullptr, &type, reinterpret_cast<BYTE *>(&bytes), &size);
+    found.value = result != ERROR_FILE_NOT_FOUND;
+    if (result == ERROR_SUCCESS && type == REG_DWORD) {
+      found.bytes = bytes;
+    }
+    return found;
+  }
+
+  bool host_t::set_chunk(const std::string &model, std::uint32_t bytes) {
+    key_t key;
+    if (!valid_model(model) || RegCreateKeyExW(HKEY_LOCAL_MACHINE, chunk_path(model).c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, key.to(), nullptr) != ERROR_SUCCESS) {
+      return false;
+    }
+    DWORD value = bytes;
+    return RegSetValueExW(key.get(), CHUNK, 0, REG_DWORD, reinterpret_cast<const BYTE *>(&value), sizeof(value)) == ERROR_SUCCESS;
+  }
+
+  bool host_t::clear_chunk(const std::string &model, bool made) {
+    if (!valid_model(model)) {
+      return false;
+    }
+    {
+      key_t key;
+      auto result = RegOpenKeyExW(HKEY_LOCAL_MACHINE, chunk_path(model).c_str(), 0, KEY_QUERY_VALUE | KEY_SET_VALUE, key.to());
+      if (result != ERROR_SUCCESS) {
+        return result == ERROR_FILE_NOT_FOUND;
+      }
+      result = RegDeleteValueW(key.get(), CHUNK);
+      if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND) {
+        return false;
+      }
+      DWORD keys = 0;
+      DWORD values = 0;
+      if (!made || RegQueryInfoKeyW(key.get(), nullptr, nullptr, nullptr, &keys, nullptr, nullptr, &values, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS || keys || values) {
+        return true;
+      }
+    }
+    RegDeleteKeyExW(HKEY_LOCAL_MACHINE, chunk_path(model).c_str(), 0, 0);
+    return true;
+  }
+
   tool_t::~tool_t() {
     kill();
     close();
@@ -328,6 +416,12 @@ namespace usb {
   bool valid_busid(std::string_view busid) {
     static const std::regex shape("[0-9]+-[0-9]+(\\.[0-9]+)*");
     return busid.size() <= MAX_BUSID && std::regex_match(busid.begin(), busid.end(), shape);
+  }
+
+  bool valid_model(std::string_view model) {
+    return model.size() == 8 && std::ranges::all_of(model, [](unsigned char letter) {
+             return (letter >= '0' && letter <= '9') || (letter >= 'A' && letter <= 'F');
+           });
   }
 
   std::optional<std::string> clean_name(std::string_view name) {

@@ -27,6 +27,7 @@ namespace usb {
     std::chrono::milliseconds settle {1500};
     std::chrono::milliseconds cleanup {6000};
     std::chrono::milliseconds goodbye {2000};
+    std::chrono::milliseconds eject {4000};
     std::chrono::milliseconds keep_failed {60000};
   };
 

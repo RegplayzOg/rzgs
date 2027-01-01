@@ -21,12 +21,22 @@ namespace usb {
     failed
   };
 
+  struct chunk_t {
+    bool key = false;
+    bool value = false;
+    std::uint32_t bytes = 0;
+  };
+
   class host_t {
   public:
     virtual ~host_t() = default;
     virtual driver_t driver();
     virtual std::uint32_t system_pid();
     virtual removal_e eject(int port);
+    virtual bool released(int port);
+    virtual chunk_t chunk(const std::string &model);
+    virtual bool set_chunk(const std::string &model, std::uint32_t bytes);
+    virtual bool clear_chunk(const std::string &model, bool key);
   };
 
   class tool_t {
@@ -65,6 +75,7 @@ namespace usb {
   };
 
   bool valid_busid(std::string_view busid);
+  bool valid_model(std::string_view model);
   std::optional<std::string> clean_name(std::string_view name);
   bool new_enough(std::string_view version);
   int attached_port(std::string_view output);

@@ -1,44 +1,24 @@
 #ifdef _WIN32
-  #include <boost/asio.hpp>
-  #include <boost/asio/ssl.hpp>
+  #include "usb_server.h"
 
   #include <gtest/gtest.h>
 
-  #include <Simple-Web-Server/server_https.hpp>
-  #include <nlohmann/json.hpp>
-  #include <openssl/evp.h>
-  #include <openssl/pem.h>
-  #include <openssl/rsa.h>
-  #include <openssl/x509.h>
-
-  #include <atomic>
+  #include <array>
   #include <condition_variable>
   #include <fstream>
   #include <future>
   #include <iostream>
-  #include <map>
-  #include <mutex>
   #include <random>
   #include <set>
-  #include <thread>
-
-  #include <src/platform/windows/usb_http.h>
 
   #include <shellapi.h>
 
 using namespace std::literals;
 
 namespace {
-  namespace asio = boost::asio;
-  namespace fs = std::filesystem;
-  using tcp = asio::ip::tcp;
-  using error_code = boost::system::error_code;
-  using json = nlohmann::json;
-  using clock_t_ = std::chrono::steady_clock;
+  using namespace usb_test;
 
   constexpr char CONTROL[] = "RZ_USB_TEST_CONTROL";
-  constexpr std::size_t IMPORT_REQUEST = 40;
-  constexpr std::size_t IMPORT_REPLY = 320;
   constexpr std::uint64_t BIG = 220ULL << 20;
 
   std::string read_line(tcp::socket &socket, error_code &ec) {
@@ -97,185 +77,6 @@ namespace {
   }
 
   const int played = play_tool();
-
-  class noise_t {
-  public:
-    explicit noise_t(std::uint64_t seed):
-        state(seed * 0x9E3779B97F4A7C15ULL + 1) {
-    }
-
-    void fill(std::vector<char> &data) {
-      for (std::size_t at = 0; at + 8 <= data.size(); at += 8) {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        std::memcpy(data.data() + at, &state, 8);
-      }
-    }
-
-  private:
-    std::uint64_t state;
-  };
-
-  class sum_t {
-  public:
-    sum_t():
-        context(EVP_MD_CTX_new()) {
-      EVP_DigestInit_ex(context, EVP_sha256(), nullptr);
-    }
-
-    sum_t(const sum_t &) = delete;
-    sum_t &operator=(const sum_t &) = delete;
-
-    ~sum_t() {
-      EVP_MD_CTX_free(context);
-    }
-
-    void add(const char *data, std::size_t size) {
-      EVP_DigestUpdate(context, data, size);
-    }
-
-    std::string text() {
-      std::array<unsigned char, 32> hash {};
-      unsigned int size = 0;
-      EVP_DigestFinal_ex(context, hash.data(), &size);
-      std::string out;
-      for (auto byte : hash) {
-        out += "0123456789abcdef"[byte >> 4];
-        out += "0123456789abcdef"[byte & 15];
-      }
-      return out;
-    }
-
-  private:
-    EVP_MD_CTX *context;
-  };
-
-  std::string expected_sum(std::uint64_t seed, std::uint64_t total) {
-    noise_t noise(seed);
-    sum_t sum;
-    std::vector<char> data(64 << 10);
-    while (total > 0) {
-      noise.fill(data);
-      auto size = std::min<std::uint64_t>(total, data.size());
-      sum.add(data.data(), size);
-      total -= size;
-    }
-    return sum.text();
-  }
-
-  struct creds_t {
-    std::string cert;
-    std::string key;
-  };
-
-  creds_t make_creds(const std::string &name) {
-    auto key = EVP_EC_gen("P-256");
-    auto cert = X509_new();
-    X509_set_version(cert, 2);
-    ASN1_INTEGER_set(X509_get_serialNumber(cert), 1);
-    X509_gmtime_adj(X509_getm_notBefore(cert), -3600);
-    X509_gmtime_adj(X509_getm_notAfter(cert), 3600);
-    X509_set_pubkey(cert, key);
-    auto subject = X509_NAME_new();
-    X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char *>(name.c_str()), -1, -1, 0);
-    X509_set_subject_name(cert, subject);
-    X509_set_issuer_name(cert, subject);
-    X509_NAME_free(subject);
-    X509_sign(cert, key, EVP_sha256());
-    auto text = [](auto write) {
-      auto bio = BIO_new(BIO_s_mem());
-      write(bio);
-      char *data = nullptr;
-      auto size = BIO_get_mem_data(bio, &data);
-      std::string out(data, size);
-      BIO_free(bio);
-      return out;
-    };
-    creds_t creds;
-    creds.cert = text([&](BIO *bio) {
-      PEM_write_bio_X509(bio, cert);
-    });
-    creds.key = text([&](BIO *bio) {
-      PEM_write_bio_PrivateKey(bio, key, nullptr, nullptr, 0, nullptr, nullptr);
-    });
-    X509_free(cert);
-    EVP_PKEY_free(key);
-    return creds;
-  }
-
-  class tls_socket_t: public SimpleWeb::HTTPS {
-  public:
-    tls_socket_t(asio::io_context &io, asio::ssl::context &context):
-        SimpleWeb::HTTPS(io, context) {
-    }
-
-    virtual ~tls_socket_t() {
-      error_code ec;
-      shutdown(ec);
-    }
-  };
-
-  class server_t: public SimpleWeb::ServerBase<tls_socket_t> {
-  public:
-    explicit server_t(const creds_t &creds):
-        SimpleWeb::ServerBase<tls_socket_t>::ServerBase(0),
-        context(asio::ssl::context::tls_server) {
-      context.use_certificate_chain(asio::buffer(creds.cert));
-      context.use_private_key(asio::buffer(creds.key), asio::ssl::context::pem);
-      context.set_verify_mode(asio::ssl::verify_peer | asio::ssl::verify_fail_if_no_peer_cert | asio::ssl::verify_client_once);
-      context.set_verify_callback([](bool, asio::ssl::verify_context &) {
-        return true;
-      });
-    }
-
-    std::function<bool(const std::string &)> known = [](const std::string &) {
-      return true;
-    };
-
-  protected:
-    void accept() override {
-      auto connection = create_connection(*io_service, context);
-      acceptor->async_accept(connection->socket->lowest_layer(), [this, connection](const error_code &ec) {
-        auto lock = connection->handler_runner->continue_lock();
-        if (!lock) {
-          return;
-        }
-        if (ec != asio::error::operation_aborted) {
-          accept();
-        }
-        auto session = std::make_shared<Session>(config.max_request_streambuf_size, connection);
-        if (ec) {
-          return;
-        }
-        session->connection->socket->async_handshake(asio::ssl::stream_base::server, [this, session](const error_code &ec) {
-          auto lock = session->connection->handler_runner->continue_lock();
-          if (!lock || ec) {
-            return;
-          }
-          auto cert = SSL_get1_peer_certificate(session->connection->socket->native_handle());
-          auto subject = X509_get_subject_name(cert);
-          auto text = X509_NAME_ENTRY_get_data(X509_NAME_get_entry(subject, X509_NAME_get_index_by_NID(subject, NID_commonName, -1)));
-          std::string name(reinterpret_cast<const char *>(ASN1_STRING_get0_data(text)), ASN1_STRING_get_length(text));
-          X509_free(cert);
-          session->request->userp = std::make_shared<std::string>(name);
-          if (!known(name)) {
-            refused = [](std::shared_ptr<Response> response, std::shared_ptr<Request>) {
-              response->write(SimpleWeb::StatusCode::client_error_unauthorized);
-              response->close_connection_after_response = true;
-            };
-            write(session, refused);
-            return;
-          }
-          read(session);
-        });
-      });
-    }
-
-  private:
-    std::function<void(std::shared_ptr<Response>, std::shared_ptr<Request>)> refused;
-    asio::ssl::context context;
-  };
 
   struct place_t {
     std::uint16_t tcp = 0;
@@ -582,6 +383,9 @@ namespace {
 
     usb::removal_e eject(int port) override {
       ejected = port;
+      if (++asked <= refusals) {
+        return usb::removal_e::in_use;
+      }
       if (hold) {
         std::unique_lock lock(mutex);
         changed.wait_for(lock, 20s, [this] {
@@ -589,6 +393,54 @@ namespace {
         });
       }
       return result;
+    }
+
+    bool released(int port) override {
+      return port == taken_out;
+    }
+
+    usb::chunk_t chunk(const std::string &model) override {
+      std::lock_guard lock(mutex);
+      auto found = registry.find(model);
+      return found == registry.end() ? usb::chunk_t {} : found->second;
+    }
+
+    bool set_chunk(const std::string &model, std::uint32_t bytes) override {
+      std::lock_guard lock(mutex);
+      if (on_set) {
+        on_set();
+      }
+      if (locked) {
+        return false;
+      }
+      ++sets;
+      registry[model] = {true, true, bytes};
+      return true;
+    }
+
+    bool clear_chunk(const std::string &model, bool key) override {
+      std::lock_guard lock(mutex);
+      if (locked) {
+        return false;
+      }
+      auto found = registry.find(model);
+      if (found != registry.end()) {
+        found->second.value = false;
+        found->second.bytes = 0;
+        if (key) {
+          registry.erase(found);
+        }
+      }
+      return true;
+    }
+
+    void prepare(const std::string &model, const usb::chunk_t &chunk) {
+      std::lock_guard lock(mutex);
+      registry[model] = chunk;
+    }
+
+    std::uint32_t bytes(const std::string &model) {
+      return chunk(model).bytes;
     }
 
     void let_go() {
@@ -601,201 +453,18 @@ namespace {
     bool real_pid = false;
     std::atomic_bool hold {false};
     std::atomic_int ejected {0};
+    std::atomic_int asked {0};
+    std::atomic_int taken_out {0};
+    std::atomic_int refusals {0};
+    std::atomic_int sets {0};
+    std::atomic_bool locked {false};
+    std::function<void()> on_set;
     usb::removal_e result = usb::removal_e::done;
 
   private:
     std::mutex mutex;
     std::condition_variable changed;
-  };
-
-  struct answer_t {
-    int status = 0;
-    std::map<std::string, std::string> headers;
-    std::string body;
-
-    json value() const {
-      return json::parse(body, nullptr, false);
-    }
-
-    std::string error() const {
-      auto all = value();
-      return all.is_object() ? all.value("error", ""s) : ""s;
-    }
-  };
-
-  class client_t {
-  public:
-    client_t(std::uint16_t port, const creds_t *creds):
-        context(asio::ssl::context::tls_client),
-        stream(io, prepare(creds)) {
-      stream.next_layer().connect({asio::ip::address_v4::loopback(), port});
-      stream.next_layer().set_option(tcp::no_delay(true));
-      stream.handshake(asio::ssl::stream_base::client);
-    }
-
-    answer_t ask(const std::string &method, const std::string &path, const std::string &headers = "") {
-      error_code ec;
-      asio::write(stream, asio::buffer(method + " " + path + " HTTP/1.1\r\nHost: pc\r\n" + headers + "\r\n"), ec);
-      return read_answer();
-    }
-
-    answer_t attach(const std::string &busid, const std::string &name = "A%20stick", const std::string &kind = "storage") {
-      return ask("GET", "/usb/attach?busid=" + busid + "&name=" + name + "&kind=" + kind, "Connection: Upgrade\r\nUpgrade: rz-usb\r\n");
-    }
-
-    std::string import(const std::string &busid, int status = 0) {
-      std::array<char, IMPORT_REQUEST> asked {};
-      error_code ec;
-      asio::read(stream, asio::buffer(asked), ec);
-      if (ec) {
-        return "";
-      }
-      std::string reply(status ? 8 : IMPORT_REPLY, '\0');
-      reply[0] = 0x01;
-      reply[1] = 0x11;
-      reply[3] = 0x03;
-      reply[7] = static_cast<char>(status);
-      if (!status) {
-        std::ranges::copy(busid, reply.begin() + 8 + 256);
-      }
-      asio::write(stream, asio::buffer(reply), ec);
-      return std::string(asked.data() + 8);
-    }
-
-    bool echo(const std::string &text) {
-      error_code ec;
-      asio::write(stream, asio::buffer(text), ec);
-      std::string back(text.size(), '\0');
-      asio::read(stream, asio::buffer(back), ec);
-      return !ec && back == text;
-    }
-
-    bool closed_within(std::chrono::milliseconds limit) {
-      auto done = std::make_shared<bool>(false);
-      auto data = std::make_shared<std::vector<char>>(64 << 10);
-      std::function<void()> next = [&] {
-        stream.async_read_some(asio::buffer(*data), [&, done, data](const error_code &ec, std::size_t) {
-          if (ec) {
-            *done = true;
-          } else {
-            next();
-          }
-        });
-      };
-      next();
-      io.restart();
-      auto end = clock_t_::now() + limit;
-      while (!*done && clock_t_::now() < end) {
-        io.run_one_for(50ms);
-      }
-      if (!*done) {
-        error_code ec;
-        stream.next_layer().close(ec);
-        io.run();
-        return false;
-      }
-      return true;
-    }
-
-    std::string exchange(std::uint64_t seed, std::uint64_t out, std::uint64_t in, std::chrono::milliseconds pause = 0ms) {
-      noise_t noise(seed);
-      std::vector<char> sending(64 << 10);
-      std::vector<char> getting(64 << 10);
-      sum_t sum;
-      std::uint64_t got = 0;
-      bool failed = false;
-      std::function<void()> write = [&] {
-        if (!out) {
-          return;
-        }
-        noise.fill(sending);
-        auto size = std::min<std::uint64_t>(out, sending.size());
-        asio::async_write(stream, asio::buffer(sending, size), [&, size](const error_code &ec, std::size_t) {
-          if (ec) {
-            failed = true;
-            return;
-          }
-          out -= size;
-          write();
-        });
-      };
-      std::function<void()> read = [&] {
-        if (got == in) {
-          return;
-        }
-        stream.async_read_some(asio::buffer(getting, std::min<std::uint64_t>(in - got, getting.size())), [&](const error_code &ec, std::size_t size) {
-          if (ec) {
-            failed = true;
-            return;
-          }
-          sum.add(getting.data(), size);
-          got += size;
-          read();
-        });
-      };
-      asio::steady_timer timer(io);
-      write();
-      if (pause > 0ms) {
-        timer.expires_after(pause);
-        timer.async_wait([&](const error_code &) {
-          read();
-        });
-      } else {
-        read();
-      }
-      io.restart();
-      io.run();
-      return failed ? "" : sum.text();
-    }
-
-    void drop() {
-      error_code ec;
-      stream.next_layer().close(ec);
-    }
-
-    asio::ssl::stream<tcp::socket> &raw() {
-      return stream;
-    }
-
-  private:
-    asio::ssl::context &prepare(const creds_t *creds) {
-      if (creds) {
-        context.use_certificate_chain(asio::buffer(creds->cert));
-        context.use_private_key(asio::buffer(creds->key), asio::ssl::context::pem);
-      }
-      return context;
-    }
-
-    answer_t read_answer() {
-      answer_t answer;
-      error_code ec;
-      std::string head;
-      char letter = 0;
-      while (!head.ends_with("\r\n\r\n") && asio::read(stream, asio::buffer(&letter, 1), ec) == 1) {
-        head += letter;
-      }
-      if (ec) {
-        return answer;
-      }
-      std::istringstream lines(head);
-      std::string line;
-      std::getline(lines, line);
-      answer.status = std::stoi(line.substr(9, 3));
-      while (std::getline(lines, line) && line.size() > 1) {
-        line.pop_back();
-        auto colon = line.find(':');
-        answer.headers[line.substr(0, colon)] = line.substr(colon + 2);
-      }
-      if (answer.headers.contains("Content-Length")) {
-        answer.body.resize(std::stoul(answer.headers["Content-Length"]));
-        asio::read(stream, asio::buffer(answer.body), ec);
-      }
-      return answer;
-    }
-
-    asio::io_context io;
-    asio::ssl::context context;
-    asio::ssl::stream<tcp::socket> stream;
+    std::map<std::string, usb::chunk_t> registry;
   };
 
   std::string duplex(tcp::socket &socket, std::uint64_t seed, std::uint64_t out, std::uint64_t in, std::atomic<std::uint64_t> *sent = nullptr) {
@@ -827,27 +496,6 @@ namespace {
     return got == in ? sum.text() : "";
   }
 
-  template<class F>
-  bool eventually(F check, std::chrono::milliseconds limit = 8s) {
-    auto end = clock_t_::now() + limit;
-    while (clock_t_::now() < end) {
-      if (check()) {
-        return true;
-      }
-      std::this_thread::sleep_for(10ms);
-    }
-    return check();
-  }
-
-  const creds_t &creds_of(const std::string &name) {
-    static std::map<std::string, creds_t> all;
-    auto found = all.find(name);
-    if (found == all.end()) {
-      found = all.emplace(name, make_creds(name)).first;
-    }
-    return found->second;
-  }
-
   class UsbTest: public testing::Test {
   protected:
     void SetUp() override {
@@ -873,44 +521,12 @@ namespace {
       if (change) {
         change(options);
       }
-      usb::start(std::move(options));
-      server = std::make_unique<server_t>(creds_of("server"));
-      server->config.port = 0;
-      server->config.address = "127.0.0.1";
-      server->known = [](const std::string &name) {
-        return name != "stranger";
-      };
-      server->default_resource["GET"] = [](auto response, auto) {
-        response->write(SimpleWeb::StatusCode::client_error_not_found);
-      };
-      server->resource["^/hello$"]["GET"] = [](auto response, auto) {
-        response->write("hello");
-      };
-      server->resource["^/busy$"]["GET"] = [](auto response, auto) {
-        std::this_thread::sleep_for(2s);
-        response->write("done");
-      };
-      usb::add_routes(*server, [](auto request) {
-        auto name = *std::static_pointer_cast<std::string>(request->userp);
-        return usb::client_t {name, name != "guest"};
-      });
-      std::promise<unsigned short> ready;
-      thread = std::thread([this, &ready] {
-        server->start([&ready](unsigned short port) {
-          ready.set_value(port);
-        });
-      });
-      port = ready.get_future().get();
+      site.open(std::move(options));
+      port = site.port();
     }
 
     void finish() {
-      if (!server) {
-        return;
-      }
-      usb::stop();
-      server->stop();
-      thread.join();
-      server.reset();
+      site.close();
     }
 
     void TearDown() override {
@@ -921,12 +537,12 @@ namespace {
     }
 
     client_t connect(const std::string &name = "laptop") {
-      return client_t(port, &creds_of(name));
+      return site.connect(name);
     }
 
-    std::unique_ptr<client_t> plug(const std::string &busid, const std::string &name = "laptop", const std::string &kind = "storage") {
+    std::unique_ptr<client_t> plug(const std::string &busid, const std::string &name = "laptop", const std::string &kind = "storage", const std::string &more = "") {
       auto client = std::make_unique<client_t>(port, &creds_of(name));
-      auto answer = client->attach(busid, "A%20stick", kind);
+      auto answer = client->attach(busid, "A%20stick", kind, more);
       EXPECT_EQ(answer.status, 101) << answer.body;
       EXPECT_EQ(answer.headers["Upgrade"], "rz-usb");
       EXPECT_EQ(answer.headers["Connection"], "Upgrade");
@@ -937,8 +553,7 @@ namespace {
     }
 
     json status(const std::string &name = "laptop") {
-      auto client = connect(name);
-      return client.ask("GET", "/usb/status").value();
+      return site.status(name);
     }
 
     bool is_ready(const std::string &wanted) {
@@ -960,12 +575,12 @@ namespace {
     fs::path record;
     std::shared_ptr<host_t> host;
     std::unique_ptr<driver_t> driver;
-    std::unique_ptr<server_t> server;
-    std::thread thread;
+    site_t site;
     std::string id;
     unsigned short port = 0;
     std::mutex mutex;
     std::vector<std::string> problems;
+    std::atomic<std::uint64_t> sent {0};
   };
 }
 
@@ -1122,8 +737,7 @@ TEST_F(UsbTest, MovesMoreThan200MegabytesBothWays) {
 
 TEST_F(UsbTest, SlowReaderHoldsTheDriverBack) {
   constexpr std::uint64_t size = 96ULL << 20;
-  std::atomic<std::uint64_t> sent {0};
-  driver->traffic = [&sent](tcp::socket &socket) {
+  driver->traffic = [this](tcp::socket &socket) {
     duplex(socket, 5, size, 0, &sent);
   };
   begin();
@@ -1292,8 +906,7 @@ TEST_F(UsbTest, OnlyTheSystemMayConnect) {
 }
 
 TEST_F(UsbTest, RightRemovedDuringATransfer) {
-  std::atomic<std::uint64_t> sent {0};
-  driver->traffic = [&sent](tcp::socket &socket) {
+  driver->traffic = [this](tcp::socket &socket) {
     duplex(socket, 1, 4ULL << 30, 4ULL << 30, &sent);
   };
   begin();
@@ -1376,8 +989,7 @@ TEST_F(UsbTest, EightAtOnceAndNotNine) {
 }
 
 TEST_F(UsbTest, StopDuringTransfers) {
-  std::atomic<std::uint64_t> sent {0};
-  driver->traffic = [&sent](tcp::socket &socket) {
+  driver->traffic = [this](tcp::socket &socket) {
     duplex(socket, 1, 4ULL << 30, 4ULL << 30, &sent);
   };
   begin();
@@ -1606,4 +1218,299 @@ TEST_F(UsbTest, ManyThingsAtOnce) {
   EXPECT_GT(plugs, 20);
   std::cout << "devices that worked: " << plugs << "\n";
 }
+
+TEST(UsbRules, Models) {
+  EXPECT_TRUE(usb::valid_model("12090001"));
+  EXPECT_TRUE(usb::valid_model("ABCDEF09"));
+  for (auto model : {"", "1209001", "120900011", "1209000g", "abcd0001", "1209\\001", "1209 001"}) {
+    EXPECT_FALSE(usb::valid_model(model)) << model;
+  }
+}
+
+TEST_F(UsbTest, EjectIsPatient) {
+  begin();
+  auto device = plug("1-2");
+  ASSERT_TRUE(eventually([&] {
+    return is_ready(id);
+  }));
+  host->refusals = 3;
+  auto done = connect().ask("POST", "/usb/eject?id=" + id);
+  EXPECT_EQ(done.status, 200);
+  EXPECT_EQ(host->asked, 4);
+  EXPECT_TRUE(device->closed_within(3s));
+  EXPECT_TRUE(clean());
+
+  device = plug("1-2");
+  ASSERT_TRUE(eventually([&] {
+    return is_ready(id);
+  }));
+  host->asked = 0;
+  host->refusals = 1000;
+  auto asking = std::async(std::launch::async, [&] {
+    return connect().ask("POST", "/usb/eject?id=" + id);
+  });
+  ASSERT_TRUE(eventually([&] {
+    return host->asked >= 2;
+  }));
+  auto from = clock_t_::now();
+  device.reset();
+  EXPECT_EQ(asking.get().status, 404);
+  EXPECT_LT(clock_t_::now() - from, 2s);
+  EXPECT_TRUE(clean());
+}
+
+TEST_F(UsbTest, TakenOutOnTheWindowsSide) {
+  begin();
+  auto device = plug("1-2");
+  ASSERT_TRUE(eventually([&] {
+    return is_ready(id);
+  }));
+  auto other = plug("1-3");
+  ASSERT_TRUE(eventually([&] {
+    return is_ready(id);
+  }));
+  host->taken_out = 1;
+  EXPECT_TRUE(device->closed_within(4s));
+  ASSERT_TRUE(eventually([this] {
+    return driver->plugged() == 1 && status()["devices"].size() == 1;
+  }));
+  EXPECT_TRUE(other->echo("not me"));
+  host->taken_out = 0;
+  other.reset();
+  EXPECT_TRUE(clean());
+}
+
+TEST_F(UsbTest, RecordFileOpenElsewhere) {
+  auto hold = [this] {
+    return CreateFileW(record.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+  };
+  begin();
+  auto device = plug("1-2");
+  ASSERT_TRUE(eventually([&] {
+    return is_ready(id);
+  }));
+  auto other = hold();
+  ASSERT_NE(other, INVALID_HANDLE_VALUE);
+  device.reset();
+  ASSERT_TRUE(eventually([this] {
+    return driver->plugged() == 0 && driver->waiting() == 0;
+  }));
+  std::this_thread::sleep_for(100ms);
+  CloseHandle(other);
+  EXPECT_TRUE(clean());
+  {
+    std::lock_guard lock(mutex);
+    EXPECT_TRUE(problems.empty());
+  }
+
+  device = plug("1-2");
+  ASSERT_TRUE(eventually([&] {
+    return is_ready(id);
+  }));
+  other = hold();
+  ASSERT_NE(other, INVALID_HANDLE_VALUE);
+  device.reset();
+  EXPECT_TRUE(eventually([this] {
+    std::lock_guard lock(mutex);
+    return problems.size() == 1;
+  }));
+  EXPECT_TRUE(fs::exists(record));
+  CloseHandle(other);
+  device = plug("1-3");
+  ASSERT_TRUE(eventually([&] {
+    return is_ready(id);
+  }));
+  {
+    std::ifstream in(record);
+    std::string text(std::istreambuf_iterator<char>(in), {});
+    EXPECT_NE(text.find("1-3"), std::string::npos);
+    EXPECT_EQ(text.find("1-2"), std::string::npos);
+  }
+  device.reset();
+  EXPECT_TRUE(clean());
+}
+
+TEST_F(UsbTest, TransferSizeFields) {
+  begin();
+  for (auto more : {
+         "&vendor=1209",
+         "&vendor=1209&product=0001",
+         "&product=0001&chunk=1048576",
+         "&vendor=1209&chunk=1048576",
+         "&chunk=1048576",
+         "&vendor=&product=&chunk=",
+         "&vendor=1209&product=0001&chunk=",
+         "&vendor=1209&product=0001&chunk=-1",
+         "&vendor=1209&product=0001&chunk=0x20000",
+         "&vendor=1209&product=0001&chunk=1e6",
+         "&vendor=1209&product=0001&chunk=12345678901",
+         "&vendor=1209&product=0001&chunk=122880&chunk=122880",
+         "&vendor=1209&vendor=1209&product=0001&chunk=122880",
+         "&vendor=120&product=0001&chunk=122880",
+         "&vendor=12090&product=001&chunk=122880",
+         "&vendor=12g9&product=0001&chunk=122880",
+         "&vendor=1209&product=..%5C1&chunk=122880",
+         "&vendor=1209&product=%5C001&chunk=122880",
+       }) {
+    auto answer = connect().attach("1-2", "ok", "storage", more);
+    EXPECT_EQ(answer.status, 400) << more;
+    EXPECT_EQ(answer.error(), "bad_request") << more;
+  }
+  EXPECT_TRUE(driver->calls().empty());
+  EXPECT_EQ(host->sets, 0);
+  EXPECT_FALSE(fs::exists(record));
+}
+
+TEST_F(UsbTest, TransferSizeIsSetBeforeTheDriverStarts) {
+  std::size_t before = 99;
+  bool written = false;
+  host->on_set = [&] {
+    before = driver->calls().size();
+    std::ifstream in(record);
+    written = std::string(std::istreambuf_iterator<char>(in), {}).find("12AB00CD") != std::string::npos;
+  };
+  begin();
+  auto device = plug("1-2", "laptop", "storage", "&vendor=12ab&product=00Cd&chunk=1048576");
+  EXPECT_EQ(before, 0U);
+  EXPECT_TRUE(written);
+  EXPECT_EQ(host->bytes("12AB00CD"), 1048576U);
+  EXPECT_TRUE(device->echo("works as before"));
+  device.reset();
+  EXPECT_TRUE(clean());
+  EXPECT_FALSE(host->chunk("12AB00CD").key);
+}
+
+TEST_F(UsbTest, TransferSizeLimits) {
+  begin();
+  auto size = [this](const std::string &kind, const std::string &chunk) {
+    auto device = plug("1-2", "laptop", kind, "&vendor=1209&product=0001&chunk=" + chunk);
+    auto bytes = host->bytes("12090001");
+    device.reset();
+    EXPECT_TRUE(clean());
+    EXPECT_FALSE(host->chunk("12090001").key);
+    return bytes;
+  };
+  EXPECT_EQ(size("storage", "0"), 0U);
+  EXPECT_EQ(size("storage", "32768"), 0U);
+  EXPECT_EQ(size("storage", "65536"), 0U);
+  EXPECT_EQ(size("storage", "65537"), 0U);
+  EXPECT_EQ(size("phone", "1048576"), 0U);
+  EXPECT_EQ(size("other", "1048576"), 0U);
+  EXPECT_EQ(host->sets, 0);
+  EXPECT_EQ(size("storage", "122880"), 122880U);
+  EXPECT_EQ(size("storage", "1048576"), 1048576U);
+  EXPECT_EQ(size("storage", "2097152"), 1048576U);
+  EXPECT_EQ(size("storage", "9999999999"), 1048576U);
+}
+
+TEST_F(UsbTest, TransferSizeStaysForTheLastOfItsKind) {
+  begin();
+  const std::string stick = "&vendor=1209&product=0001&chunk=";
+  auto first = plug("1-2", "laptop", "storage", stick + "1048576");
+  auto second = plug("1-3", "tablet", "storage", stick + "1048576");
+  EXPECT_EQ(host->sets, 1);
+  first.reset();
+  ASSERT_TRUE(eventually([this] {
+    return driver->plugged() == 1;
+  }));
+  std::this_thread::sleep_for(300ms);
+  EXPECT_EQ(host->bytes("12090001"), 1048576U);
+  auto third = plug("1-4", "laptop", "storage", stick + "122880");
+  EXPECT_EQ(host->bytes("12090001"), 122880U);
+  second.reset();
+  ASSERT_TRUE(eventually([this] {
+    return driver->plugged() == 1;
+  }));
+  std::this_thread::sleep_for(300ms);
+  EXPECT_EQ(host->bytes("12090001"), 122880U);
+  third.reset();
+  EXPECT_TRUE(clean());
+  EXPECT_FALSE(host->chunk("12090001").key);
+}
+
+TEST_F(UsbTest, TransferSizeOfSomebodyElse) {
+  const std::string stick = "&vendor=1209&product=0001&chunk=1048576";
+  host->prepare("12090001", {true, true, 131072});
+  host->prepare("12090002", {true, true, 0});
+  host->prepare("12090003", {true, false, 0});
+  begin();
+  auto device = plug("1-2", "laptop", "storage", stick);
+  auto odd = plug("1-3", "laptop", "storage", "&vendor=1209&product=0002&chunk=1048576");
+  EXPECT_EQ(host->bytes("12090001"), 131072U);
+  EXPECT_EQ(host->sets, 0);
+  device.reset();
+  odd.reset();
+  EXPECT_TRUE(clean());
+  EXPECT_EQ(host->bytes("12090001"), 131072U);
+  EXPECT_TRUE(host->chunk("12090002").value);
+
+  device = plug("1-2", "laptop", "storage", "&vendor=1209&product=0003&chunk=1048576");
+  EXPECT_EQ(host->bytes("12090003"), 1048576U);
+  device.reset();
+  EXPECT_TRUE(clean());
+  EXPECT_TRUE(host->chunk("12090003").key);
+  EXPECT_FALSE(host->chunk("12090003").value);
+
+  device = plug("1-2", "laptop", "storage", "&vendor=1209&product=0004&chunk=1048576");
+  host->prepare("12090004", {true, true, 262144});
+  device.reset();
+  EXPECT_TRUE(clean());
+  EXPECT_EQ(host->bytes("12090004"), 262144U);
+}
+
+TEST_F(UsbTest, TransferSizeLeftByAKilledServer) {
+  {
+    std::ofstream out(record);
+    out << R"([{"model":"12090001","chunk":1048576,"key":true},{"model":"12090002","chunk":122880,"key":false},{"model":"12090003","chunk":1048576,"key":true},{"model":"12090004","chunk":1048576,"key":true},{"model":"..\\x","chunk":1048576,"key":true},{"model":"12090005","chunk":"1048576","key":true},{"model":"12090006","chunk":4,"key":true}])";
+  }
+  host->prepare("12090001", {true, true, 1048576});
+  host->prepare("12090002", {true, true, 122880});
+  host->prepare("12090003", {true, true, 262144});
+  host->prepare("12090005", {true, true, 1048576});
+  host->prepare("12090006", {true, true, 4});
+  host->state = "missing";
+  begin();
+  EXPECT_TRUE(clean());
+  EXPECT_FALSE(host->chunk("12090001").key);
+  EXPECT_TRUE(host->chunk("12090002").key);
+  EXPECT_FALSE(host->chunk("12090002").value);
+  EXPECT_EQ(host->bytes("12090003"), 262144U);
+  EXPECT_FALSE(host->chunk("12090004").key);
+  EXPECT_EQ(host->bytes("12090005"), 1048576U);
+  EXPECT_EQ(host->bytes("12090006"), 4U);
+  EXPECT_TRUE(problems.empty());
+}
+
+TEST_F(UsbTest, TransferSizeTroubleStopsNothing) {
+  const std::string stick = "&vendor=1209&product=0001&chunk=1048576";
+  begin();
+  host->locked = true;
+  auto device = plug("1-2", "laptop", "storage", stick);
+  EXPECT_TRUE(device->echo("plugged in all the same"));
+  device.reset();
+  ASSERT_TRUE(eventually([this] {
+    return driver->plugged() == 0 && driver->waiting() == 0;
+  }));
+  EXPECT_FALSE(host->chunk("12090001").value);
+  {
+    std::lock_guard lock(mutex);
+    EXPECT_FALSE(problems.empty());
+  }
+  host->locked = false;
+  device = plug("1-2", "laptop", "storage", stick);
+  EXPECT_EQ(host->bytes("12090001"), 1048576U);
+  host->locked = true;
+  device.reset();
+  ASSERT_TRUE(eventually([this] {
+    return driver->plugged() == 0 && driver->waiting() == 0;
+  }));
+  std::this_thread::sleep_for(300ms);
+  EXPECT_TRUE(fs::exists(record));
+  finish();
+  host->locked = false;
+  begin();
+  EXPECT_TRUE(clean());
+  EXPECT_FALSE(host->chunk("12090001").key);
+}
+
 #endif
