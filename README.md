@@ -27,7 +27,7 @@ Something doesn't work? [Tell me here](https://github.com/RegplayzOg/rzgs/issues
 <table>
 <tr>
 <td width="50%" valign="top"><img src="docs/pictures/home.png" alt="The home page with a connected phone"><br><b>A real app</b><br>See who is connected and what is running, stop it, or pair a new phone or computer.</td>
-<td width="50%" valign="top"><img src="docs/pictures/device.png" alt="What one phone is allowed to do"><br><b>Rights for every device</b><br>Choose for each device if it can control the PC, copy text, open files or send files. The first device you pair can do everything, and later ones can only watch until you allow more.</td>
+<td width="50%" valign="top"><img src="docs/pictures/device.png" alt="What one phone is allowed to do"><br><b>Rights for every device</b><br>Choose for each device if it can control the PC, copy text, open files or send files. The first device you pair can do everything except plug in USB devices, and later ones can only watch until you allow more.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/pictures/settings.png" alt="The settings page"><br><b>Settings in plain words</b><br>About 100 settings with a short explanation and a search. They save by themselves, and most work without a restart.</td>
@@ -36,6 +36,7 @@ Something doesn't work? [Tell me here](https://github.com/RegplayzOg/rzgs/issues
 </table>
 
 - **Files on your phone.** With rzgc-m you can look through the PC's folders and copy files in both directions. It uses the same paired and encrypted connection as the stream.
+- **USB sticks and phones from your laptop.** With rzgc on a Linux laptop, a USB stick, a USB disk or a phone that is plugged into the laptop can show up on this PC. It works on Windows, needs the free [usbip-win2](https://github.com/vadimgrn/usbip-win2) driver, and is off until you allow it for a device.
 - **Stays connected in the background.** When you switch to another app on your phone, the PC sends about one picture a second until you come back.
 - **A new menu next to the clock.** It is black and gray like the app and shows who is connected.
 

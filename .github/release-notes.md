@@ -1,6 +1,9 @@
 ![rzgs](https://raw.githubusercontent.com/RegplayzOg/rzgs/main/docs/pictures/hero.png)
 
-The first version you can download.
+**New in 1.1.0**
+- USB sticks, USB disks and phones that are plugged into your Linux laptop can show up on this PC, as if they were plugged in here. Pick them in [rzgc](https://github.com/RegplayzOg/rzgc) 1.2.0 or newer.
+- This only works on Windows, and it is off until you allow it. In the rzgs app, open the device and turn on **Plug its USB devices into this PC**. If the USB driver is missing, **Get the driver** is right below it.
+- Only allow it for devices you trust, because they can then act as any USB device here, even a keyboard.
 
 **Windows 10 and 11:** open `rzgs-windows-x64-setup.exe`. It is not signed, so Windows may warn you: click **More info**, then **Run anyway**. If you have Apollo, your settings and paired devices are taken over and Apollo is removed.
 
