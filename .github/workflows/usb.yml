@@ -1,0 +1,32 @@
+name: USB driver
+
+on:
+  push:
+    branches:
+      - usb-driver-test
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: usb-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  driver:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-2025
+          - windows-2022
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the USB driver
+        shell: pwsh
+        timeout-minutes: 8
+        run: ./.github/usb-driver.ps1
