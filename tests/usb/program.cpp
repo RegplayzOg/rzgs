@@ -450,7 +450,7 @@ namespace {
        }},
       {"/files/upload", [&] {
          auto number = std::to_string(++uploads);
-         return program.connect().ask("POST", "/files/upload?dir=" + where + "&name=sent" + number + ".bin&id=rzusb" + number + "&offset=0&total=" + std::to_string(MB), "", std::string(sent.begin(), sent.end()));
+         return program.connect().ask("POST", "/files/upload?dir=" + where + "&name=sent" + number + ".bin&id=rzusbtest" + number + "&offset=0&total=" + std::to_string(MB), "", std::string(sent.begin(), sent.end()));
        },
        has("\"have\":" + std::to_string(MB))},
       {"/api/clients/list", [&program] {
