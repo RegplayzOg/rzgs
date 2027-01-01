@@ -246,8 +246,8 @@ namespace usb_test {
       return read_answer();
     }
 
-    answer_t attach(const std::string &busid, const std::string &name = "A%20stick", const std::string &kind = "storage") {
-      return ask("GET", "/usb/attach?busid=" + busid + "&name=" + name + "&kind=" + kind, "Connection: Upgrade\r\nUpgrade: rz-usb\r\n");
+    answer_t attach(const std::string &busid, const std::string &name = "A%20stick", const std::string &kind = "storage", const std::string &more = "") {
+      return ask("GET", "/usb/attach?busid=" + busid + "&name=" + name + "&kind=" + kind + more, "Connection: Upgrade\r\nUpgrade: rz-usb\r\n");
     }
 
     std::string import(const std::string &busid, int status = 0) {

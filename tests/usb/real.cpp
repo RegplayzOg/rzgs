@@ -21,6 +21,8 @@ namespace {
 
   constexpr std::size_t MB = 1 << 20;
   constexpr auto RUN_LIMIT = 9min;
+  constexpr wchar_t STICK_KEY[] = L"SYSTEM\\CurrentControlSet\\Control\\usbstor\\12090001";
+  constexpr wchar_t STICK_VALUE[] = L"MaximumTransferLength";
 
   std::mutex print_mutex;
   std::atomic_int bad {0};
@@ -78,6 +80,26 @@ namespace {
   std::string tool() {
     static const auto path = usb::host_t().driver().tool.string();
     return "\"" + path + "\"";
+  }
+
+  std::string in_registry() {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, STICK_KEY, 0, KEY_READ, &key) != ERROR_SUCCESS) {
+      return "nothing";
+    }
+    DWORD value = 0;
+    DWORD size = sizeof(value);
+    auto result = RegGetValueW(key, nullptr, STICK_VALUE, RRF_RT_REG_DWORD, nullptr, &value, &size);
+    RegCloseKey(key);
+    return result == ERROR_SUCCESS ? std::to_string(value) : "a key without the value";
+  }
+
+  std::string fields(std::uint32_t chunk) {
+    return chunk ? "&vendor=1209&product=0001&chunk=" + std::to_string(chunk) : "";
+  }
+
+  std::string size_name(std::uint32_t chunk) {
+    return chunk ? std::to_string(chunk / 1024) + " KB" : "no size";
   }
 
   struct plugged_t {
@@ -346,14 +368,14 @@ namespace {
 
   class cable_t {
   public:
-    cable_t(const site_t &site, std::shared_ptr<gadget_t> gadget, const std::string &busid, const std::string &who = "laptop", const std::string &kind = "storage"):
+    cable_t(const site_t &site, std::shared_ptr<gadget_t> gadget, const std::string &busid, const std::string &who = "laptop", const std::string &kind = "storage", const std::string &more = ""):
         client(site.port(), &creds_of(who)),
         gadget(std::move(gadget)),
         timer_in(client.loop()),
         timer_out(client.loop()),
         busid(busid),
         who(who) {
-      auto answer = client.attach(busid, "A%20stick", kind);
+      auto answer = client.attach(busid, "A%20stick", kind, more);
       status = answer.status;
       error = answer.error();
       id = answer.headers["X-Usb-Id"];
@@ -785,23 +807,28 @@ namespace {
     return out;
   }
 
+  std::string seen(const disk_t &disk) {
+    return "largest transfer read " + std::to_string(disk.largest_read / 1024) + " KB, write " + std::to_string(disk.largest_write / 1024) + " KB";
+  }
+
   int stay(const fs::path &folder) {
     bench_t bench(folder);
     bench.open();
     auto disk = std::make_shared<disk_t>("RZ0000000004", 16 * MB);
-    cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-4");
+    cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-4", "laptop", "storage", fields(MB));
     std::ofstream(folder / (bench.ready(cable) ? "ready" : "failed")) << "x";
     std::this_thread::sleep_for(2min);
     return 0;
   }
 
-  void first_plug(bench_t &bench, std::shared_ptr<disk_t> disk) {
-    part("plugging in");
+  void first_plug(bench_t &bench, std::shared_ptr<disk_t> disk, std::uint32_t chunk) {
+    part("plugging in, " + size_name(chunk));
     auto driver = usb::driver();
     check("our code finds the real driver", driver.state == "ready" && !driver.version.empty(), driver.state + " " + driver.version);
     note("driver " + driver.version);
+    check("the registry has nothing for this stick before", in_registry() == "nothing", in_registry());
     auto from = clock_t_::now();
-    cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-2");
+    cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-2", "laptop", "storage", fields(chunk));
     check("the server accepts the stick", cable.status == 101, bench.why(cable));
     bool ready = bench.ready(cable);
     auto ready_time = since(from);
@@ -810,6 +837,7 @@ namespace {
       return;
     }
     note("attach to ready: " + ms(ready_time));
+    check("the transfer size in the registry is the one asked for", in_registry() == (chunk ? std::to_string(chunk) : "nothing"), in_registry());
     auto entry = bench.entry(cable.id);
     check("status shows the id from the attach answer", entry.value("id", "") == cable.id && entry.value("busid", "") == "1-2" && entry.value("name", "") == "A stick", entry.dump());
     check("the real usbip.exe lists it once", plugged().size() == 1 && port_of("1-2") > 0);
@@ -849,6 +877,8 @@ namespace {
     note("answer after " + ms(since(asked)));
     check("and the server then closes the connection", cable.closed_within(5s));
     bench.let_go("eject", disk->serial, "1-2");
+    check("the registry has nothing for this stick after", in_registry() == "nothing", in_registry());
+    note(seen(*disk));
     std::string missing;
     for (const auto &one : SAMPLES) {
       if (one.size >= 511 && !on_stick(*disk, one.seed, one.size)) {
@@ -859,10 +889,10 @@ namespace {
     check("the file that was open is there too", on_stick(*disk, 42, 3 * MB));
   }
 
-  void second_plug(bench_t &bench, std::shared_ptr<disk_t> disk) {
-    part("plugging in again");
+  void second_plug(bench_t &bench, std::shared_ptr<disk_t> disk, std::uint32_t chunk) {
+    part("plugging in again, " + size_name(chunk));
     auto from = clock_t_::now();
-    cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-2");
+    cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-2", "laptop", "storage", fields(chunk));
     if (!check("it can be plugged in again", bench.ready(cable), bench.why(cable))) {
       return;
     }
@@ -883,11 +913,12 @@ namespace {
     check("force closes it with a file open", open && forced.status == 200 && cable.closed_within(5s), std::to_string(forced.status) + " " + forced.body);
     open.close();
     bench.let_go("force", disk->serial, "1-2");
+    check("nothing stays in the registry after force", in_registry() == "nothing", in_registry());
   }
 
-  void cut_while_writing(bench_t &bench, std::shared_ptr<disk_t> disk, std::vector<std::unique_ptr<watch_t>> &watches) {
-    part("connection cut in the middle of a write");
-    cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-2");
+  void cut_while_writing(bench_t &bench, std::shared_ptr<disk_t> disk, std::vector<std::unique_ptr<watch_t>> &watches, std::uint32_t chunk) {
+    part("connection cut in the middle of a write, " + size_name(chunk));
+    cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-2", "laptop", "storage", fields(chunk));
     auto letter = bench.ready(cable) ? wait_letter(disk->serial) : L'\0';
     if (!check("plugged in for the cut", letter != 0, bench.why(cable))) {
       return;
@@ -927,6 +958,7 @@ namespace {
     note("write ended after " + ms(since(from)) + " with " + error_text(error));
     writer.join();
     bench.let_go("cut", disk->serial, "1-2");
+    check("nothing stays in the registry after the cut", in_registry() == "nothing", in_registry());
     check("status is empty", eventually([&] {
             return bench.site.status()["devices"].empty();
           }),
@@ -960,8 +992,10 @@ namespace {
     auto result = usb::host_t().eject(port_of("1-2"));
     auto closed = cable.closed_within(4s);
     note("Safely Remove from the Windows tray: "s + (result == usb::removal_e::done ? "done" : "refused") + ", disk " + (letter_of(disk->serial) ? "still there" : "gone") + ", connection " + (closed ? "closed" : "stays open") + ", usbip port " + (port_of("1-2") ? "in use" : "free"));
-    cable.cut();
-    bench.let_go("after that and unplugging on the laptop", disk->serial, "1-2");
+    check("Safely Remove takes the disk away", result == usb::removal_e::done && letter_of(disk->serial) == 0);
+    auto after = bench.eject(cable.id);
+    check("the laptop can still eject it after that", after.status == 200 && cable.closed_within(5s), std::to_string(after.status) + " " + after.body);
+    bench.let_go("Safely Remove, then eject on the laptop", disk->serial, "1-2");
   }
 
   void two_sticks(bench_t &bench, std::shared_ptr<disk_t> disk) {
@@ -1067,6 +1101,7 @@ namespace {
     auto port = recorded_port(record, "1-4");
     check("after the kill its note is still there", port != 0);
     note("usbip.exe right after the kill: port " + std::to_string(port_of("1-4")));
+    check("and so is the transfer size in the registry", in_registry() == std::to_string(MB), in_registry());
 
     bench_t next(folder);
     next.open();
@@ -1075,6 +1110,7 @@ namespace {
           },
                                                     20s) &&
                                                   port_of("1-4") == 0 && letter_of("RZ0000000004") == 0);
+    check("the transfer size is gone from the registry too", in_registry() == "nothing", in_registry());
     watches.push_back(std::make_unique<watch_t>("after the killed server was cleaned up", port));
     auto letter = letter_of(hand->serial);
     check("and leaves the other device alone", port_of("9-1") != 0 && letter && whole_disk(letter, hand->data.size()) == sum_of(hand->data, 0, hand->data.size()));
@@ -1085,10 +1121,44 @@ namespace {
     check("the other device can be unplugged by hand", ended.code == 0, ended.text);
   }
 
-  void speeds(bench_t &bench, std::shared_ptr<disk_t> disk, bool fast) {
-    std::string kind = fast ? "USB 3 stick" : "USB 2 stick";
+  void somebody_elses_size(bench_t &bench, std::shared_ptr<disk_t> disk) {
+    part("a transfer size set by somebody else");
+    auto set = [](const wchar_t *name, DWORD value) {
+      return RegSetKeyValueW(HKEY_LOCAL_MACHINE, STICK_KEY, name, REG_DWORD, &value, sizeof(value)) == ERROR_SUCCESS;
+    };
+    check("the test sets 256 KB itself", set(STICK_VALUE, 256 << 10));
+    {
+      disk->largest_read = 0;
+      cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-2", "laptop", "storage", fields(MB));
+      auto letter = bench.ready(cable) ? wait_letter(disk->serial) : L'\0';
+      check("the stick is plugged in and the value stays", letter && in_registry() == "262144", in_registry());
+      whole_disk(letter, 8 * MB);
+      note(seen(*disk));
+      check("eject works", bench.eject(cable.id).status == 200 && cable.closed_within(5s));
+      bench.let_go("with somebody else's size", disk->serial, "1-2");
+      check("and the value is still theirs", in_registry() == "262144", in_registry());
+    }
+    RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, STICK_KEY, STICK_VALUE);
+    check("the test leaves another value in the key", set(L"RzTest", 1) && in_registry() == "a key without the value", in_registry());
+    {
+      cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-2", "laptop", "storage", fields(MB));
+      check("our size is written next to it", bench.ready(cable) && in_registry() == std::to_string(MB), in_registry());
+      cable.cut();
+      bench.let_go("with another value in the key", disk->serial, "1-2");
+      DWORD value = 0;
+      DWORD size = sizeof(value);
+      check("only our value is removed", in_registry() == "a key without the value" && RegGetValueW(HKEY_LOCAL_MACHINE, STICK_KEY, L"RzTest", RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS && value == 1, in_registry());
+    }
+    auto host = usb::host_t();
+    check("a key that is not empty is not removed", host.clear_chunk("12090001", true) && in_registry() == "a key without the value", in_registry());
+    RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, STICK_KEY, L"RzTest");
+    check("an empty one is", host.clear_chunk("12090001", true) && in_registry() == "nothing", in_registry());
+  }
+
+  void speeds(bench_t &bench, std::shared_ptr<disk_t> disk, bool fast, std::uint32_t chunk) {
+    std::string kind = (fast ? "USB 3 stick, " : "USB 2 stick, ") + size_name(chunk);
     part("speed, " + kind);
-    cable_t cable(bench.site, std::make_shared<stick_t>(disk, fast), "1-2");
+    cable_t cable(bench.site, std::make_shared<stick_t>(disk, fast), "1-2", "laptop", "storage", fields(chunk));
     auto letter = bench.ready(cable) ? wait_letter(disk->serial) : L'\0';
     if (!check("plugged in for the speed test, " + kind, letter != 0, bench.why(cable))) {
       return;
@@ -1104,7 +1174,7 @@ namespace {
       auto read = pace(path, false, 48 * MB, 5s);
       auto write = pace(path, true, 48 * MB, 5s);
       std::ostringstream line;
-      line << "SPEED " << kind << ", " << way.count() << " ms round trip (really " << std::fixed << std::setprecision(1) << cable.round_trip() << " ms): read " << rate(read) << ", write " << rate(write) << ", largest transfer read " << disk->largest_read / 1024 << " KB, write " << disk->largest_write / 1024 << " KB, " << disk->orders - orders << " orders";
+      line << "SPEED " << kind << ", " << way.count() << " ms round trip (really " << std::fixed << std::setprecision(1) << cable.round_trip() << " ms): read " << rate(read) << ", write " << rate(write) << ", " << seen(*disk) << ", " << disk->orders - orders << " orders";
       say(line.str());
       check(kind + ": reading and writing with " + std::to_string(way.count()) + " ms", read.error.empty() && write.error.empty(), read.error + write.error);
     }
@@ -1113,7 +1183,10 @@ namespace {
     auto done = bench.eject(cable.id);
     note("eject with 60 ms: answer after " + ms(since(from)));
     check(kind + ": a file written with 60 ms is complete after eject", error.empty() && done.status == 200 && on_stick(*disk, 60, 300 << 10), error + std::to_string(done.status) + " " + done.body);
-    cable.closed_within(5s);
+    check(kind + ": the registry is clean again", cable.closed_within(5s) && eventually([] {
+                                                    return in_registry() == "nothing";
+                                                  }),
+          in_registry());
   }
 
   void phone(bench_t &bench) {
@@ -1163,108 +1236,6 @@ namespace {
     run(tool() + location + " --stop");
   }
 
-  DEVINST node_of(const std::string &id) {
-    std::wstring wide(id.begin(), id.end());
-    DEVINST node = 0;
-    return CM_Locate_DevNodeW(&node, wide.data(), CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS ? node : 0;
-  }
-
-  std::string state_of(DEVINST node) {
-    ULONG status = 0;
-    ULONG problem = 0;
-    auto result = CM_Get_DevNode_Status(&status, &problem, node, 0);
-    std::ostringstream out;
-    out << "result " << result << " status " << std::hex << status << std::dec << " problem " << problem;
-    return out.str();
-  }
-
-  void ask_windows(DEVINST node) {
-    auto from = clock_t_::now();
-    for (int attempt = 1; attempt <= 400; ++attempt) {
-      std::array<wchar_t, MAX_PATH> name {};
-      PNP_VETO_TYPE veto = PNP_VetoTypeUnknown;
-      auto at = since(from);
-      auto result = CM_Request_Device_EjectW(node, &veto, name.data(), name.size(), 0);
-      std::string text;
-      for (auto letter = name.data(); *letter; ++letter) {
-        text += static_cast<char>(*letter);
-      }
-      bool done = result == CR_SUCCESS && veto == PNP_VetoTypeUnknown;
-      if (attempt <= 4 || attempt % 40 == 0 || done) {
-        note("attempt " + std::to_string(attempt) + " at " + ms(at) + " took " + ms(since(from) - at) + ": result " + std::to_string(result) + ", veto " + std::to_string(veto) + " " + text);
-      }
-      if (done) {
-        return;
-      }
-      std::this_thread::sleep_for(25ms);
-    }
-  }
-
-  int probe() {
-    timeBeginPeriod(1);
-    auto folder = fs::temp_directory_path() / ("rzusbprobe" + std::to_string(GetCurrentProcessId()));
-    fs::create_directories(folder);
-    bench_t bench(folder);
-    bench.open();
-    auto disk = std::make_shared<disk_t>("RZ0000000001", 96 * MB);
-    bool fresh = true;
-    for (std::string kind : {"exFAT", "FAT32", "NTFS"}) {
-      fresh = true;
-      for (std::string how : {"nothing open", "just written", "just written, 3 s later", "just written, volume flushed", "just written, file flushed", "just written, 60 ms round trip", "refused once"}) {
-        part(kind + ", " + how);
-        cable_t cable(bench.site, std::make_shared<stick_t>(disk), "1-2");
-        auto letter = bench.ready(cable) ? wait_letter(disk->serial) : L'\0';
-        if (!letter) {
-          note("no disk");
-          continue;
-        }
-        if (std::exchange(fresh, false)) {
-          format(letter, kind, disk->serial);
-        }
-        std::this_thread::sleep_for(500ms);
-        auto node = node_of("USB\\VID_1209&PID_0001\\RZ0000000001");
-        auto path = path_of(letter, "probe.bin");
-        if (how.find("round trip") != how.npos) {
-          cable.set_round_trip(60ms);
-        }
-        if (how == "refused once") {
-          file_t open(path, GENERIC_WRITE, CREATE_ALWAYS);
-          std::vector<char> data(2 * MB);
-          DWORD wrote = 0;
-          WriteFile(open.get(), data.data(), 2 * MB, &wrote, nullptr);
-          std::array<wchar_t, MAX_PATH> name {};
-          PNP_VETO_TYPE veto = PNP_VetoTypeUnknown;
-          auto result = CM_Request_Device_EjectW(node, &veto, name.data(), name.size(), 0);
-          note("with the file open: result " + std::to_string(result) + ", veto " + std::to_string(veto));
-        } else if (how != "nothing open") {
-          note("write: " + write_file(path, 5, how.find("round trip") == how.npos ? 24 * MB : MB));
-        }
-        if (how.find("3 s") != how.npos) {
-          std::this_thread::sleep_for(3s);
-        }
-        if (how.find("volume flushed") != how.npos) {
-          auto from = clock_t_::now();
-          file_t volume(std::wstring(L"\\\\.\\") + letter + L":", GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING);
-          bool good = FlushFileBuffers(volume.get());
-          note("flush: " + std::to_string(good) + " after " + ms(since(from)));
-        }
-        if (how.find("file flushed") != how.npos) {
-          auto from = clock_t_::now();
-          file_t file(path, GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING);
-          bool good = FlushFileBuffers(file.get());
-          note("flush: " + std::to_string(good) + " after " + ms(since(from)));
-        }
-        ask_windows(node);
-        for (int look = 0; look < 3; ++look) {
-          note("after the eject: " + state_of(node) + ", our eject says " + std::to_string(static_cast<int>(usb::host_t().eject(port_of("1-2")))) + ", connection " + (cable.closed() ? "closed" : "open"));
-          std::this_thread::sleep_for(200ms);
-        }
-      }
-    }
-    bench.site.close();
-    return 0;
-  }
-
   int all() {
     std::thread([] {
       std::this_thread::sleep_for(RUN_LIMIT);
@@ -1287,15 +1258,17 @@ namespace {
         }
       };
       bench.open();
-      step("the first plug", [&] {
-        first_plug(bench, disk);
-      });
-      step("the second plug", [&] {
-        second_plug(bench, disk);
-      });
-      step("the cut", [&] {
-        cut_while_writing(bench, disk, watches);
-      });
+      for (std::uint32_t chunk : {std::uint32_t(0), std::uint32_t(MB)}) {
+        step("the first plug", [&] {
+          first_plug(bench, disk, chunk);
+        });
+        step("the second plug", [&] {
+          second_plug(bench, disk, chunk);
+        });
+        step("the cut", [&] {
+          cut_while_writing(bench, disk, watches, chunk);
+        });
+      }
       step("the removal", [&] {
         removed_by_windows(bench, disk, watches);
       });
@@ -1314,12 +1287,16 @@ namespace {
         killed_server(bench, watches);
       });
       bench.open();
-      step("speed", [&] {
-        speeds(bench, disk, false);
+      step("somebody else's size", [&] {
+        somebody_elses_size(bench, disk);
       });
-      step("speed of a USB 3 stick", [&] {
-        speeds(bench, disk, true);
-      });
+      for (bool fast : {false, true}) {
+        for (std::uint32_t chunk : {0, 122880, 1048576}) {
+          step("speed", [&] {
+            speeds(bench, disk, fast, chunk);
+          });
+        }
+      }
       step("the phone", [&] {
         phone(bench);
       });
@@ -1347,9 +1324,6 @@ namespace {
 int main(int count, char **words) {
   if (count == 3 && words[1] == "--stay"s) {
     return stay(words[2]);
-  }
-  if (count == 2 && words[1] == "--probe"s) {
-    return probe();
   }
   return all();
 }

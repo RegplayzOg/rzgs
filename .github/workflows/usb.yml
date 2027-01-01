@@ -57,12 +57,6 @@ jobs:
         timeout-minutes: 6
         run: ./.github/usb-driver.ps1
 
-      - name: Probe
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        timeout-minutes: 6
-        run: .\usb-build\usbreal.exe --probe
-
       - name: Tests with the real driver
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh

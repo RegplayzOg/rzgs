@@ -383,6 +383,9 @@ namespace {
 
     usb::removal_e eject(int port) override {
       ejected = port;
+      if (++asked <= refusals) {
+        return usb::removal_e::in_use;
+      }
       if (hold) {
         std::unique_lock lock(mutex);
         changed.wait_for(lock, 20s, [this] {
@@ -390,6 +393,50 @@ namespace {
         });
       }
       return result;
+    }
+
+    usb::chunk_t chunk(const std::string &model) override {
+      std::lock_guard lock(mutex);
+      auto found = registry.find(model);
+      return found == registry.end() ? usb::chunk_t {} : found->second;
+    }
+
+    bool set_chunk(const std::string &model, std::uint32_t bytes) override {
+      std::lock_guard lock(mutex);
+      if (on_set) {
+        on_set();
+      }
+      if (locked) {
+        return false;
+      }
+      ++sets;
+      registry[model] = {true, true, bytes};
+      return true;
+    }
+
+    bool clear_chunk(const std::string &model, bool key) override {
+      std::lock_guard lock(mutex);
+      if (locked) {
+        return false;
+      }
+      auto found = registry.find(model);
+      if (found != registry.end()) {
+        found->second.value = false;
+        found->second.bytes = 0;
+        if (key) {
+          registry.erase(found);
+        }
+      }
+      return true;
+    }
+
+    void prepare(const std::string &model, const usb::chunk_t &chunk) {
+      std::lock_guard lock(mutex);
+      registry[model] = chunk;
+    }
+
+    std::uint32_t bytes(const std::string &model) {
+      return chunk(model).bytes;
     }
 
     void let_go() {
@@ -402,11 +449,17 @@ namespace {
     bool real_pid = false;
     std::atomic_bool hold {false};
     std::atomic_int ejected {0};
+    std::atomic_int asked {0};
+    std::atomic_int refusals {0};
+    std::atomic_int sets {0};
+    std::atomic_bool locked {false};
+    std::function<void()> on_set;
     usb::removal_e result = usb::removal_e::done;
 
   private:
     std::mutex mutex;
     std::condition_variable changed;
+    std::map<std::string, usb::chunk_t> registry;
   };
 
   std::string duplex(tcp::socket &socket, std::uint64_t seed, std::uint64_t out, std::uint64_t in, std::atomic<std::uint64_t> *sent = nullptr) {
@@ -482,9 +535,9 @@ namespace {
       return site.connect(name);
     }
 
-    std::unique_ptr<client_t> plug(const std::string &busid, const std::string &name = "laptop", const std::string &kind = "storage") {
+    std::unique_ptr<client_t> plug(const std::string &busid, const std::string &name = "laptop", const std::string &kind = "storage", const std::string &more = "") {
       auto client = std::make_unique<client_t>(port, &creds_of(name));
-      auto answer = client->attach(busid, "A%20stick", kind);
+      auto answer = client->attach(busid, "A%20stick", kind, more);
       EXPECT_EQ(answer.status, 101) << answer.body;
       EXPECT_EQ(answer.headers["Upgrade"], "rz-usb");
       EXPECT_EQ(answer.headers["Connection"], "Upgrade");
@@ -1162,4 +1215,228 @@ TEST_F(UsbTest, ManyThingsAtOnce) {
   EXPECT_GT(plugs, 20);
   std::cout << "devices that worked: " << plugs << "\n";
 }
+
+TEST(UsbRules, Models) {
+  EXPECT_TRUE(usb::valid_model("12090001"));
+  EXPECT_TRUE(usb::valid_model("ABCDEF09"));
+  for (auto model : {"", "1209001", "120900011", "1209000g", "abcd0001", "1209\\001", "1209 001"}) {
+    EXPECT_FALSE(usb::valid_model(model)) << model;
+  }
+}
+
+TEST_F(UsbTest, EjectIsPatient) {
+  begin();
+  auto device = plug("1-2");
+  ASSERT_TRUE(eventually([&] {
+    return is_ready(id);
+  }));
+  host->refusals = 3;
+  auto done = connect().ask("POST", "/usb/eject?id=" + id);
+  EXPECT_EQ(done.status, 200);
+  EXPECT_EQ(host->asked, 4);
+  EXPECT_TRUE(device->closed_within(3s));
+  EXPECT_TRUE(clean());
+
+  device = plug("1-2");
+  ASSERT_TRUE(eventually([&] {
+    return is_ready(id);
+  }));
+  host->asked = 0;
+  host->refusals = 1000;
+  auto asking = std::async(std::launch::async, [&] {
+    return connect().ask("POST", "/usb/eject?id=" + id);
+  });
+  ASSERT_TRUE(eventually([&] {
+    return host->asked >= 2;
+  }));
+  auto from = clock_t_::now();
+  device.reset();
+  EXPECT_EQ(asking.get().status, 404);
+  EXPECT_LT(clock_t_::now() - from, 2s);
+  EXPECT_TRUE(clean());
+}
+
+TEST_F(UsbTest, TransferSizeFields) {
+  begin();
+  for (auto more : {
+         "&vendor=1209",
+         "&vendor=1209&product=0001",
+         "&product=0001&chunk=1048576",
+         "&vendor=1209&chunk=1048576",
+         "&chunk=1048576",
+         "&vendor=&product=&chunk=",
+         "&vendor=1209&product=0001&chunk=",
+         "&vendor=1209&product=0001&chunk=-1",
+         "&vendor=1209&product=0001&chunk=0x20000",
+         "&vendor=1209&product=0001&chunk=1e6",
+         "&vendor=1209&product=0001&chunk=12345678901",
+         "&vendor=1209&product=0001&chunk=122880&chunk=122880",
+         "&vendor=1209&vendor=1209&product=0001&chunk=122880",
+         "&vendor=120&product=0001&chunk=122880",
+         "&vendor=12090&product=001&chunk=122880",
+         "&vendor=12g9&product=0001&chunk=122880",
+         "&vendor=1209&product=..%5C1&chunk=122880",
+         "&vendor=1209&product=%5C001&chunk=122880",
+       }) {
+    auto answer = connect().attach("1-2", "ok", "storage", more);
+    EXPECT_EQ(answer.status, 400) << more;
+    EXPECT_EQ(answer.error(), "bad_request") << more;
+  }
+  EXPECT_TRUE(driver->calls().empty());
+  EXPECT_EQ(host->sets, 0);
+  EXPECT_FALSE(fs::exists(record));
+}
+
+TEST_F(UsbTest, TransferSizeIsSetBeforeTheDriverStarts) {
+  std::size_t before = 99;
+  bool written = false;
+  host->on_set = [&] {
+    before = driver->calls().size();
+    std::ifstream in(record);
+    written = std::string(std::istreambuf_iterator<char>(in), {}).find("12AB00CD") != std::string::npos;
+  };
+  begin();
+  auto device = plug("1-2", "laptop", "storage", "&vendor=12ab&product=00Cd&chunk=1048576");
+  EXPECT_EQ(before, 0U);
+  EXPECT_TRUE(written);
+  EXPECT_EQ(host->bytes("12AB00CD"), 1048576U);
+  EXPECT_TRUE(device->echo("works as before"));
+  device.reset();
+  EXPECT_TRUE(clean());
+  EXPECT_FALSE(host->chunk("12AB00CD").key);
+}
+
+TEST_F(UsbTest, TransferSizeLimits) {
+  begin();
+  auto size = [this](const std::string &kind, const std::string &chunk) {
+    auto device = plug("1-2", "laptop", kind, "&vendor=1209&product=0001&chunk=" + chunk);
+    auto bytes = host->bytes("12090001");
+    device.reset();
+    EXPECT_TRUE(clean());
+    EXPECT_FALSE(host->chunk("12090001").key);
+    return bytes;
+  };
+  EXPECT_EQ(size("storage", "0"), 0U);
+  EXPECT_EQ(size("storage", "32768"), 0U);
+  EXPECT_EQ(size("storage", "65536"), 0U);
+  EXPECT_EQ(size("storage", "65537"), 0U);
+  EXPECT_EQ(size("phone", "1048576"), 0U);
+  EXPECT_EQ(size("other", "1048576"), 0U);
+  EXPECT_EQ(host->sets, 0);
+  EXPECT_EQ(size("storage", "122880"), 122880U);
+  EXPECT_EQ(size("storage", "1048576"), 1048576U);
+  EXPECT_EQ(size("storage", "2097152"), 1048576U);
+  EXPECT_EQ(size("storage", "9999999999"), 1048576U);
+}
+
+TEST_F(UsbTest, TransferSizeStaysForTheLastOfItsKind) {
+  begin();
+  const std::string stick = "&vendor=1209&product=0001&chunk=";
+  auto first = plug("1-2", "laptop", "storage", stick + "1048576");
+  auto second = plug("1-3", "tablet", "storage", stick + "1048576");
+  EXPECT_EQ(host->sets, 1);
+  first.reset();
+  ASSERT_TRUE(eventually([this] {
+    return driver->plugged() == 1;
+  }));
+  std::this_thread::sleep_for(300ms);
+  EXPECT_EQ(host->bytes("12090001"), 1048576U);
+  auto third = plug("1-4", "laptop", "storage", stick + "122880");
+  EXPECT_EQ(host->bytes("12090001"), 122880U);
+  second.reset();
+  ASSERT_TRUE(eventually([this] {
+    return driver->plugged() == 1;
+  }));
+  std::this_thread::sleep_for(300ms);
+  EXPECT_EQ(host->bytes("12090001"), 122880U);
+  third.reset();
+  EXPECT_TRUE(clean());
+  EXPECT_FALSE(host->chunk("12090001").key);
+}
+
+TEST_F(UsbTest, TransferSizeOfSomebodyElse) {
+  const std::string stick = "&vendor=1209&product=0001&chunk=1048576";
+  host->prepare("12090001", {true, true, 131072});
+  host->prepare("12090002", {true, true, 0});
+  host->prepare("12090003", {true, false, 0});
+  begin();
+  auto device = plug("1-2", "laptop", "storage", stick);
+  auto odd = plug("1-3", "laptop", "storage", "&vendor=1209&product=0002&chunk=1048576");
+  EXPECT_EQ(host->bytes("12090001"), 131072U);
+  EXPECT_EQ(host->sets, 0);
+  device.reset();
+  odd.reset();
+  EXPECT_TRUE(clean());
+  EXPECT_EQ(host->bytes("12090001"), 131072U);
+  EXPECT_TRUE(host->chunk("12090002").value);
+
+  device = plug("1-2", "laptop", "storage", "&vendor=1209&product=0003&chunk=1048576");
+  EXPECT_EQ(host->bytes("12090003"), 1048576U);
+  device.reset();
+  EXPECT_TRUE(clean());
+  EXPECT_TRUE(host->chunk("12090003").key);
+  EXPECT_FALSE(host->chunk("12090003").value);
+
+  device = plug("1-2", "laptop", "storage", "&vendor=1209&product=0004&chunk=1048576");
+  host->prepare("12090004", {true, true, 262144});
+  device.reset();
+  EXPECT_TRUE(clean());
+  EXPECT_EQ(host->bytes("12090004"), 262144U);
+}
+
+TEST_F(UsbTest, TransferSizeLeftByAKilledServer) {
+  {
+    std::ofstream out(record);
+    out << R"([{"model":"12090001","chunk":1048576,"key":true},{"model":"12090002","chunk":122880,"key":false},{"model":"12090003","chunk":1048576,"key":true},{"model":"12090004","chunk":1048576,"key":true},{"model":"..\\x","chunk":1048576,"key":true},{"model":"12090005","chunk":"1048576","key":true},{"model":"12090006","chunk":4,"key":true}])";
+  }
+  host->prepare("12090001", {true, true, 1048576});
+  host->prepare("12090002", {true, true, 122880});
+  host->prepare("12090003", {true, true, 262144});
+  host->prepare("12090005", {true, true, 1048576});
+  host->prepare("12090006", {true, true, 4});
+  host->state = "missing";
+  begin();
+  EXPECT_TRUE(clean());
+  EXPECT_FALSE(host->chunk("12090001").key);
+  EXPECT_TRUE(host->chunk("12090002").key);
+  EXPECT_FALSE(host->chunk("12090002").value);
+  EXPECT_EQ(host->bytes("12090003"), 262144U);
+  EXPECT_FALSE(host->chunk("12090004").key);
+  EXPECT_EQ(host->bytes("12090005"), 1048576U);
+  EXPECT_EQ(host->bytes("12090006"), 4U);
+  EXPECT_TRUE(problems.empty());
+}
+
+TEST_F(UsbTest, TransferSizeTroubleStopsNothing) {
+  const std::string stick = "&vendor=1209&product=0001&chunk=1048576";
+  begin();
+  host->locked = true;
+  auto device = plug("1-2", "laptop", "storage", stick);
+  EXPECT_TRUE(device->echo("plugged in all the same"));
+  device.reset();
+  ASSERT_TRUE(eventually([this] {
+    return driver->plugged() == 0 && driver->waiting() == 0;
+  }));
+  EXPECT_FALSE(host->chunk("12090001").value);
+  {
+    std::lock_guard lock(mutex);
+    EXPECT_FALSE(problems.empty());
+  }
+  host->locked = false;
+  device = plug("1-2", "laptop", "storage", stick);
+  EXPECT_EQ(host->bytes("12090001"), 1048576U);
+  host->locked = true;
+  device.reset();
+  ASSERT_TRUE(eventually([this] {
+    return driver->plugged() == 0 && driver->waiting() == 0;
+  }));
+  std::this_thread::sleep_for(300ms);
+  EXPECT_TRUE(fs::exists(record));
+  finish();
+  host->locked = false;
+  begin();
+  EXPECT_TRUE(clean());
+  EXPECT_FALSE(host->chunk("12090001").key);
+}
+
 #endif

@@ -35,6 +35,9 @@ namespace usb {
     constexpr std::size_t MAX_RECORDS = 64;
     constexpr std::size_t MAX_FAILED = 16;
     constexpr std::size_t BUFFER = 64 << 10;
+    constexpr std::uint32_t USUAL_CHUNK = 64 << 10;
+    constexpr std::uint32_t MAX_CHUNK = 1 << 20;
+    constexpr std::uint32_t CHUNK_STEP = 4 << 10;
     constexpr auto DRIVER_KEEP = 3s;
     constexpr int MAX_ACCEPT_FAILURES = 100;
 
@@ -79,6 +82,37 @@ namespace usb {
     std::string argument(const args_t &args, const std::string &name) {
       auto found = args.find(name);
       return found == args.end() ? ""s : found->second;
+    }
+
+    struct wish_t {
+      std::string model;
+      std::uint32_t bytes = 0;
+    };
+
+    std::optional<wish_t> transfer_wish(const args_t &args) {
+      wish_t wish;
+      if (!args.contains("vendor") && !args.contains("product") && !args.contains("chunk")) {
+        return wish;
+      }
+      auto bytes = argument(args, "chunk");
+      auto digits = std::ranges::all_of(bytes, [](char letter) {
+        return letter >= '0' && letter <= '9';
+      });
+      for (const auto &name : {"vendor"s, "product"s}) {
+        auto value = argument(args, name);
+        std::ranges::transform(value, value.begin(), [](char letter) {
+          return letter >= 'a' && letter <= 'f' ? static_cast<char>(letter - 'a' + 'A') : letter;
+        });
+        if (args.count(name) != 1 || value.size() != 4) {
+          return std::nullopt;
+        }
+        wish.model += value;
+      }
+      if (!valid_model(wish.model) || args.count("chunk") != 1 || bytes.empty() || bytes.size() > 10 || !digits) {
+        return std::nullopt;
+      }
+      wish.bytes = static_cast<std::uint32_t>(std::min<std::uint64_t>(std::stoull(bytes), MAX_CHUNK)) / CHUNK_STEP * CHUNK_STEP;
+      return wish;
     }
 
     void tune(tcp::socket &socket) {
@@ -141,6 +175,10 @@ namespace usb {
 
       void wait() {
         WaitForSingleObject(handle, INFINITE);
+      }
+
+      bool wait(millis_t limit) {
+        return WaitForSingleObject(handle, static_cast<DWORD>(limit.count())) == WAIT_OBJECT_0;
       }
 
       HANDLE get() const {
@@ -418,46 +456,87 @@ namespace usb {
       bool operator==(const place_t &) const = default;
     };
 
+    struct written_t {
+      std::string model;
+      std::uint32_t bytes = 0;
+      bool key = false;
+    };
+
     class record_t {
     public:
       explicit record_t(fs::path file):
           file(std::move(file)) {
       }
 
-      std::vector<place_t> read() {
+      std::vector<place_t> places() {
         std::lock_guard lock(mutex);
-        return load();
+        return load().places;
+      }
+
+      std::vector<written_t> chunks() {
+        std::lock_guard lock(mutex);
+        return load().chunks;
       }
 
       bool add(const place_t &place) {
         std::lock_guard lock(mutex);
         auto all = load();
-        if (std::ranges::find(all, place) != all.end()) {
+        if (std::ranges::find(all.places, place) != all.places.end()) {
           return true;
         }
-        if (all.size() >= MAX_RECORDS) {
-          all.erase(all.begin());
+        if (all.places.size() >= MAX_RECORDS) {
+          all.places.erase(all.places.begin());
         }
-        all.push_back(place);
+        all.places.push_back(place);
         return save(all);
       }
 
       void remove(const place_t &place) {
         std::lock_guard lock(mutex);
         auto all = load();
-        if (std::erase(all, place) > 0) {
+        if (std::erase(all.places, place) > 0) {
           save(all);
         }
       }
 
-      void clear() {
+      void clear_places() {
         std::lock_guard lock(mutex);
-        save({});
+        auto all = load();
+        all.places.clear();
+        save(all);
+      }
+
+      bool add(const written_t &chunk) {
+        std::lock_guard lock(mutex);
+        auto all = load();
+        std::erase_if(all.chunks, [&chunk](const written_t &one) {
+          return one.model == chunk.model;
+        });
+        if (all.chunks.size() >= MAX_RECORDS) {
+          return false;
+        }
+        all.chunks.push_back(chunk);
+        return save(all);
+      }
+
+      void remove_chunk(const std::string &model) {
+        std::lock_guard lock(mutex);
+        auto all = load();
+        if (std::erase_if(all.chunks, [&model](const written_t &one) {
+              return one.model == model;
+            }) > 0) {
+          save(all);
+        }
       }
 
     private:
-      std::vector<place_t> load() const {
-        std::vector<place_t> all;
+      struct all_t {
+        std::vector<place_t> places;
+        std::vector<written_t> chunks;
+      };
+
+      all_t load() const {
+        all_t all;
         std::ifstream in(file, std::ios::binary);
         if (!in) {
           return all;
@@ -466,31 +545,46 @@ namespace usb {
         if (!value.is_array()) {
           return all;
         }
+        auto has = [](const json &entry, const char *name, json::value_t kind) {
+          auto found = entry.find(name);
+          return found != entry.end() && found->type() == kind;
+        };
         for (const auto &entry : value) {
-          if (!entry.is_object() || !entry.contains("port") || !entry.contains("busid") || !entry["port"].is_number_unsigned() || !entry["busid"].is_string()) {
+          if (!entry.is_object()) {
             continue;
           }
-          auto port = entry["port"].get<std::uint64_t>();
-          auto busid = entry["busid"].get<std::string>();
-          if (port >= 1024 && port <= 65535 && valid_busid(busid) && all.size() < MAX_RECORDS) {
-            all.push_back({static_cast<std::uint16_t>(port), std::move(busid)});
+          if (has(entry, "port", json::value_t::number_unsigned) && has(entry, "busid", json::value_t::string)) {
+            auto port = entry["port"].get<std::uint64_t>();
+            auto busid = entry["busid"].get<std::string>();
+            if (port >= 1024 && port <= 65535 && valid_busid(busid) && all.places.size() < MAX_RECORDS) {
+              all.places.push_back({static_cast<std::uint16_t>(port), std::move(busid)});
+            }
+          } else if (has(entry, "model", json::value_t::string) && has(entry, "chunk", json::value_t::number_unsigned) && has(entry, "key", json::value_t::boolean)) {
+            auto model = entry["model"].get<std::string>();
+            auto bytes = entry["chunk"].get<std::uint64_t>();
+            if (valid_model(model) && bytes > USUAL_CHUNK && bytes <= MAX_CHUNK && all.chunks.size() < MAX_RECORDS) {
+              all.chunks.push_back({std::move(model), static_cast<std::uint32_t>(bytes), entry["key"].get<bool>()});
+            }
           }
         }
         return all;
       }
 
-      bool save(const std::vector<place_t> &all) const {
+      bool save(const all_t &all) const {
         if (file.empty()) {
           return false;
         }
         std::error_code ec;
-        if (all.empty()) {
+        if (all.places.empty() && all.chunks.empty()) {
           fs::remove(file, ec);
           return !ec;
         }
         auto value = json::array();
-        for (const auto &place : all) {
+        for (const auto &place : all.places) {
           value.push_back({{"port", place.tcp}, {"busid", place.busid}});
+        }
+        for (const auto &chunk : all.chunks) {
+          value.push_back({{"model", chunk.model}, {"chunk", chunk.bytes}, {"key", chunk.key}});
         }
         auto fresh = file;
         fresh += L".new";
@@ -509,12 +603,108 @@ namespace usb {
       std::mutex mutex;
     };
 
+    class chunks_t {
+    public:
+      using log_t = std::function<void(const std::string &text)>;
+
+      chunks_t(std::shared_ptr<host_t> host, record_t &record, log_t log):
+          host(std::move(host)),
+          record(record),
+          log(std::move(log)) {
+      }
+
+      void remember() {
+        std::lock_guard lock(mutex);
+        for (auto &chunk : record.chunks()) {
+          auto model = chunk.model;
+          mine.try_emplace(model, std::move(chunk), 0);
+        }
+      }
+
+      void tidy() {
+        std::lock_guard lock(mutex);
+        for (auto at = mine.begin(); at != mine.end();) {
+          auto one = at++;
+          if (one->second.users == 0) {
+            settle(one);
+          }
+        }
+      }
+
+      bool take(const wish_t &wish) {
+        if (wish.bytes <= USUAL_CHUNK) {
+          return false;
+        }
+        std::lock_guard lock(mutex);
+        auto found = mine.find(wish.model);
+        bool known = found != mine.end();
+        auto now = host->chunk(wish.model);
+        if (now.value && (!known || now.bytes != found->second.chunk.bytes)) {
+          return false;
+        }
+        if (now.value && now.bytes == wish.bytes) {
+          ++found->second.users;
+          return true;
+        }
+        written_t chunk {wish.model, wish.bytes, known ? found->second.chunk.key : !now.key};
+        if ((now.value && !host->clear_chunk(wish.model, false)) || !record.add(chunk)) {
+          log("USB: a larger transfer size could not be prepared");
+          return false;
+        }
+        found = mine.insert_or_assign(wish.model, use_t {chunk, known ? found->second.users : 0}).first;
+        if (!host->set_chunk(wish.model, wish.bytes)) {
+          log("USB: a larger transfer size could not be set");
+          if (found->second.users == 0) {
+            settle(found);
+          }
+          return false;
+        }
+        ++found->second.users;
+        return true;
+      }
+
+      void leave(const std::string &model) {
+        std::lock_guard lock(mutex);
+        auto found = mine.find(model);
+        if (found != mine.end() && --found->second.users <= 0) {
+          settle(found);
+        }
+      }
+
+    private:
+      struct use_t {
+        written_t chunk;
+        int users = 0;
+      };
+
+      using place_in_t = std::map<std::string, use_t>::iterator;
+
+      void settle(place_in_t one) {
+        const auto &chunk = one->second.chunk;
+        auto now = host->chunk(chunk.model);
+        bool foreign = now.value && now.bytes != chunk.bytes;
+        if (!foreign && !host->clear_chunk(chunk.model, chunk.key)) {
+          log("USB: a larger transfer size could not be removed");
+          return;
+        }
+        record.remove_chunk(chunk.model);
+        mine.erase(one);
+      }
+
+      std::shared_ptr<host_t> host;
+      record_t &record;
+      log_t log;
+      std::mutex mutex;
+      std::map<std::string, use_t> mine;
+    };
+
     struct device_t {
       std::string id;
       std::string client;
       std::string busid;
       std::string name;
       std::string kind;
+      wish_t wish;
       std::string state = "connecting";
       std::string error;
       std::shared_ptr<pipe_t> pipe;
@@ -556,6 +746,9 @@ namespace usb {
       explicit hub_t(options_t options):
           options(std::move(options)),
           record(this->options.record),
+          chunks(this->options.host, record, [this](const std::string &text) {
+            log(true, text);
+          }),
           guard(asio::make_work_guard(io)) {
       }
 
@@ -574,7 +767,9 @@ namespace usb {
             }
           }
         });
+        chunks.remember();
         launch([self = shared_from_this()] {
+          self->chunks.tidy();
           self->tidy();
         });
       }
@@ -698,7 +893,8 @@ namespace usb {
         auto busid = argument(args, "busid");
         auto kind = argument(args, "kind");
         auto name = clean_name(argument(args, "name"));
-        if (args.count("busid") != 1 || !valid_busid(busid) || !name || (kind != "storage" && kind != "phone" && kind != "other")) {
+        auto wish = transfer_wish(args);
+        if (args.count("busid") != 1 || !valid_busid(busid) || !name || !wish || (kind != "storage" && kind != "phone" && kind != "other")) {
           refuse(std::move(stream), 400, "bad_request");
           return;
         }
@@ -708,6 +904,9 @@ namespace usb {
         device->busid = busid;
         device->name = std::move(*name);
         device->kind = kind;
+        if (kind == "storage") {
+          device->wish = std::move(*wish);
+        }
         int status = 0;
         std::string code;
         {
@@ -894,7 +1093,15 @@ namespace usb {
       }
 
       void remove(const shared_device_t &device, int port, const std::shared_ptr<question_t> &question) {
+        auto end_at = clock_t::now() + options.limits.eject;
         auto result = options.host->eject(port);
+        for (auto pause = 100ms; result == removal_e::in_use && clock_t::now() + pause < end_at; pause = std::min(pause * 2, 800ms)) {
+          if (device->ended.wait(pause)) {
+            question->answer(404, problem("not_found"));
+            return;
+          }
+          result = options.host->eject(port);
+        }
         {
           std::lock_guard lock(mutex);
           device->ejecting = false;
@@ -946,13 +1153,13 @@ namespace usb {
       }
 
       void tidy() {
-        auto left = record.read();
+        auto left = record.places();
         if (left.empty()) {
           return;
         }
         auto driver = look();
         if (driver.state == "missing") {
-          record.clear();
+          record.clear_places();
           return;
         }
         if (driver.state != "ready") {
@@ -1092,6 +1299,18 @@ namespace usb {
           return;
         }
         stream.reset();
+        struct chunk_hold_t {
+          chunks_t &chunks;
+          const std::string &model;
+          bool held;
+
+          ~chunk_hold_t() {
+            if (held) {
+              chunks.leave(model);
+            }
+          }
+        } holding {chunks, device->wish.model, chunks.take(device->wish)};
+
         pipe->open();
         int port = plug(device, driver, place, pipe);
         device->ended.wait();
@@ -1107,6 +1326,7 @@ namespace usb {
 
       options_t options;
       record_t record;
+      chunks_t chunks;
       asio::io_context io {1};
       asio::executor_work_guard<asio::io_context::executor_type> guard;
       std::thread thread;
