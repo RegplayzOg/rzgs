@@ -33,6 +33,7 @@ namespace usb {
     virtual driver_t driver();
     virtual std::uint32_t system_pid();
     virtual removal_e eject(int port);
+    virtual bool released(int port);
     virtual chunk_t chunk(const std::string &model);
     virtual bool set_chunk(const std::string &model, std::uint32_t bytes);
     virtual bool clear_chunk(const std::string &model, bool key);

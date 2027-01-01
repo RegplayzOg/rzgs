@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 mkdir -p usb-build
-flags=(-std=gnu++23 -O1 -Wall -Wno-sign-compare -Wno-deprecated-declarations -DUSE_BOOST_REGEX -D_WIN32_WINNT=0x0A00 -I. -Ithird-party -Ithird-party/googletest/googletest/include -Ithird-party/googletest/googletest)
+flags=(-std=gnu++23 -O1 -g1 -Wall -Wno-sign-compare -Wno-deprecated-declarations -DUSE_BOOST_REGEX -D_WIN32_WINNT=0x0A00 -I. -Ithird-party -Ithird-party/googletest/googletest/include -Ithird-party/googletest/googletest)
 libs=(-lssl -lcrypto -lws2_32 -lmswsock -liphlpapi -lcfgmgr32 -lcrypt32 -lbcrypt -lole32 -lshell32 -ladvapi32 -lwinmm -luuid)
 
 pacman -Q mingw-w64-ucrt-x86_64-{gcc,boost,openssl,nlohmann-json}

@@ -51,6 +51,16 @@ jobs:
         timeout-minutes: 3
         run: .\usb-build\usbtest.exe
 
+      - name: Look closer
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: msys2 {0}
+        timeout-minutes: 5
+        run: |
+          pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-gdb > /dev/null
+          cd usb-build
+          ./usbtest.exe --gtest_filter=-UsbTest.RightRemovedDuringATransfer || echo "the others: code $?"
+          gdb -batch -ex "set pagination off" -ex run -ex "info threads" -ex "thread apply all bt 12" --args ./usbtest.exe --gtest_filter=UsbTest.RightRemovedDuringATransfer --gtest_repeat=15 2>&1 | grep -v "New Thread\|exited with code" | tail -150
+
       - name: Install the USB driver
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh

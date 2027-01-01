@@ -990,12 +990,11 @@ namespace {
       return;
     }
     auto result = usb::host_t().eject(port_of("1-2"));
-    auto closed = cable.closed_within(4s);
-    note("Safely Remove from the Windows tray: "s + (result == usb::removal_e::done ? "done" : "refused") + ", disk " + (letter_of(disk->serial) ? "still there" : "gone") + ", connection " + (closed ? "closed" : "stays open") + ", usbip port " + (port_of("1-2") ? "in use" : "free"));
+    auto asked = clock_t_::now();
     check("Safely Remove takes the disk away", result == usb::removal_e::done && letter_of(disk->serial) == 0);
-    auto after = bench.eject(cable.id);
-    check("the laptop can still eject it after that", after.status == 200 && cable.closed_within(5s), std::to_string(after.status) + " " + after.body);
-    bench.let_go("Safely Remove, then eject on the laptop", disk->serial, "1-2");
+    check("and the server notices and closes the laptop's connection", cable.closed_within(5s), bench.why(cable));
+    note("closed after " + ms(since(asked)));
+    bench.let_go("Safely Remove", disk->serial, "1-2");
   }
 
   void two_sticks(bench_t &bench, std::shared_ptr<disk_t> disk) {

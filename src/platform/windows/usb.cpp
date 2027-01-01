@@ -39,6 +39,7 @@ namespace usb {
     constexpr std::uint32_t MAX_CHUNK = 1 << 20;
     constexpr std::uint32_t CHUNK_STEP = 4 << 10;
     constexpr auto DRIVER_KEEP = 3s;
+    constexpr auto LOOK_EVERY = 1000ms;
     constexpr int MAX_ACCEPT_FAILURES = 100;
 
     std::string dump(const json &value) {
@@ -171,10 +172,6 @@ namespace usb {
 
       void set() {
         SetEvent(handle);
-      }
-
-      void wait() {
-        WaitForSingleObject(handle, INFINITE);
       }
 
       bool wait(millis_t limit) {
@@ -1102,7 +1099,7 @@ namespace usb {
           }
           result = options.host->eject(port);
         }
-        {
+        if (result != removal_e::done) {
           std::lock_guard lock(mutex);
           device->ejecting = false;
         }
@@ -1313,7 +1310,14 @@ namespace usb {
 
         pipe->open();
         int port = plug(device, driver, place, pipe);
-        device->ended.wait();
+        while (!device->ended.wait(LOOK_EVERY)) {
+          if (port && options.host->released(port)) {
+            std::lock_guard lock(mutex);
+            if (!device->ejecting) {
+              end(device);
+            }
+          }
+        }
         if (pipe->strangers() > 0) {
           log(true, "USB: another program on this PC tried to use a device connection and was refused");
         }

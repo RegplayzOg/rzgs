@@ -253,6 +253,13 @@ namespace usb {
     return removal_e::in_use;
   }
 
+  bool host_t::released(int port) {
+    auto node = plugged_node(port);
+    ULONG status = 0;
+    ULONG problem = 0;
+    return node && CM_Get_DevNode_Status(&status, &problem, *node, 0) == CR_SUCCESS && (status & DN_HAS_PROBLEM) && problem == CM_PROB_HELD_FOR_EJECT;
+  }
+
   chunk_t host_t::chunk(const std::string &model) {
     chunk_t found;
     key_t key;

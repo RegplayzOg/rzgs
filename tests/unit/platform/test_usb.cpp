@@ -395,6 +395,10 @@ namespace {
       return result;
     }
 
+    bool released(int port) override {
+      return port == taken_out;
+    }
+
     usb::chunk_t chunk(const std::string &model) override {
       std::lock_guard lock(mutex);
       auto found = registry.find(model);
@@ -450,6 +454,7 @@ namespace {
     std::atomic_bool hold {false};
     std::atomic_int ejected {0};
     std::atomic_int asked {0};
+    std::atomic_int taken_out {0};
     std::atomic_int refusals {0};
     std::atomic_int sets {0};
     std::atomic_bool locked {false};
@@ -1253,6 +1258,27 @@ TEST_F(UsbTest, EjectIsPatient) {
   device.reset();
   EXPECT_EQ(asking.get().status, 404);
   EXPECT_LT(clock_t_::now() - from, 2s);
+  EXPECT_TRUE(clean());
+}
+
+TEST_F(UsbTest, TakenOutOnTheWindowsSide) {
+  begin();
+  auto device = plug("1-2");
+  ASSERT_TRUE(eventually([&] {
+    return is_ready(id);
+  }));
+  auto other = plug("1-3");
+  ASSERT_TRUE(eventually([&] {
+    return is_ready(id);
+  }));
+  host->taken_out = 1;
+  EXPECT_TRUE(device->closed_within(4s));
+  ASSERT_TRUE(eventually([this] {
+    return driver->plugged() == 1 && status()["devices"].size() == 1;
+  }));
+  EXPECT_TRUE(other->echo("not me"));
+  host->taken_out = 0;
+  other.reset();
   EXPECT_TRUE(clean());
 }
 
