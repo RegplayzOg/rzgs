@@ -59,7 +59,8 @@ namespace crypto {
     file_upload      = _operation << 2,  // Allow upload files to host
     file_dwnload     = _operation << 3,  // Allow download files from host
     server_cmd       = _operation << 4,  // Allow execute server cmd
-    _all_opeiations  = clipboard_set | clipboard_read | file_upload | file_dwnload | server_cmd,
+    usb_devices      = _operation << 5,
+    _all_opeiations  = clipboard_set | clipboard_read | file_upload | file_dwnload | server_cmd | usb_devices,
 
     _action          = _operation << 8,  // Action permission group
     list             = _action << 0,     // Allow list apps
@@ -71,6 +72,7 @@ namespace crypto {
     _default         = view | list,      // Default permissions for new clients
     _no              = 0,                // No permissions are granted
     _all             = _all_inputs | _all_opeiations | _all_actions, // All current permissions
+    _first           = _all ^ usb_devices,
   };
 
   inline constexpr PERM

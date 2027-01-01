@@ -289,7 +289,8 @@
     file_upload: 0x00040000,
     file_dwnload: 0x00080000,
     server_cmd: 0x00100000,
-    _all_operations: 0x001F0000,
+    usb_devices: 0x00200000,
+    _all_operations: 0x003F0000,
 
     // Action permission group
     list: 0x01000000,
@@ -301,7 +302,7 @@
     // Special permissions
     _default: 0x03000000,
     _no: 0x00000000,
-    _all: 0x071F1F00
+    _all: 0x073F1F00
   };
 
   const permissionGroups = [
@@ -336,6 +337,10 @@
       },
       {
         name: 'server_cmd',
+        suppressed_by: []
+      },
+      {
+        name: 'usb_devices',
         suppressed_by: []
       }
     ] },

@@ -55,6 +55,11 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/windows/files.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/files.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/files_http.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/usb.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/usb.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/usb_host.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/usb_host.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/usb_http.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/input.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_base.cpp"
@@ -82,6 +87,7 @@ set(OPENSSL_LIBRARIES
 list(PREPEND PLATFORM_LIBRARIES
         ${CURL_STATIC_LIBRARIES}
         avrt
+        cfgmgr32
         d3d11
         D3DCompiler
         dwmapi

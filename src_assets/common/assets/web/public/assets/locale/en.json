@@ -510,6 +510,7 @@
     "file_upload": "File Upload",
     "file_dwnload": "File Download",
     "server_cmd": "Server Command",
+    "usb_devices": "USB Devices",
     "list": "List Apps",
     "view": "View Streams",
     "launch": "Launch Apps"

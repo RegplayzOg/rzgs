@@ -41,6 +41,7 @@
 
 #ifdef _WIN32
   #include "platform/windows/files_http.h"
+  #include "platform/windows/usb_http.h"
   #include "platform/windows/virtual_display.h"
 #endif
 
@@ -328,7 +329,7 @@ namespace nvhttp {
             named_cert_p->cert = el.get<std::string>();
             named_cert_p->uuid = uuid_util::uuid_t::generate().string();
             named_cert_p->display_mode = "";
-            named_cert_p->perm = PERM::_all;
+            named_cert_p->perm = PERM::_first;
             named_cert_p->enable_legacy_ordering = true;
             named_cert_p->allow_client_commands = true;
             named_cert_p->always_use_virtual_display = false;
@@ -346,7 +347,7 @@ namespace nvhttp {
         named_cert_p->cert = el.value("cert", "");
         named_cert_p->uuid = el.value("uuid", "");
         named_cert_p->display_mode = el.value("display_mode", "");
-        named_cert_p->perm = (PERM)(util::get_non_string_json_value<uint32_t>(el, "perm", (uint32_t)PERM::_all)) & PERM::_all;
+        named_cert_p->perm = (PERM)(util::get_non_string_json_value<uint32_t>(el, "perm", (uint32_t)PERM::_first)) & PERM::_all;
         named_cert_p->enable_legacy_ordering = el.value("enable_legacy_ordering", true);
         named_cert_p->allow_client_commands = el.value("allow_client_commands", true);
         named_cert_p->always_use_virtual_display = el.value("always_use_virtual_display", false);
@@ -628,7 +629,7 @@ namespace nvhttp {
       named_cert_p->uuid = uuid_util::uuid_t::generate().string();
       // If the device is the first one paired with the server, assign full permission.
       if (client_root.named_devices.empty()) {
-        named_cert_p->perm = PERM::_all;
+        named_cert_p->perm = PERM::_first;
       } else {
         named_cert_p->perm = PERM::_default;
       }
@@ -1765,6 +1766,20 @@ namespace nvhttp {
       };
       return files::rights_t {has(PERM::file_dwnload), has(PERM::file_upload), has(PERM::launch)};
     });
+    usb::options_t usb_options;
+    usb_options.record = platf::appdata() / "usb_devices.json";
+    usb_options.log = [](bool problem, const std::string &text) {
+      if (problem) {
+        BOOST_LOG(warning) << text;
+      } else {
+        BOOST_LOG(info) << text;
+      }
+    };
+    usb::start(std::move(usb_options));
+    usb::add_routes(https_server, [](req_https_t request) {
+      auto named_cert_p = get_verified_cert(request);
+      return usb::client_t {named_cert_p->uuid, !!(named_cert_p->perm & PERM::usb_devices)};
+    });
 #endif
 
     https_server.config.reuse_address = true;
@@ -1801,6 +1816,10 @@ namespace nvhttp {
 
     map_id_sess.clear();
 
+#ifdef _WIN32
+    usb::stop();
+#endif
+
     https_server.stop();
     http_server.stop();
 
@@ -1828,6 +1847,11 @@ namespace nvhttp {
   void
   erase_all_clients() {
     client_t client;
+#ifdef _WIN32
+    for (const auto &named_cert_p : client_root.named_devices) {
+      usb::set_right(named_cert_p->uuid, false);
+    }
+#endif
     client_root = client;
     cert_chain.clear();
     save_state();
@@ -1876,6 +1900,9 @@ namespace nvhttp {
     const bool always_use_virtual_display
   ) {
     find_and_udpate_session_info(uuid, name, newPerm);
+#ifdef _WIN32
+    usb::set_right(uuid, !!(newPerm & PERM::usb_devices));
+#endif
 
     client_t &client = client_root;
     auto it = client.named_devices.begin();
@@ -1912,6 +1939,10 @@ namespace nvhttp {
 
     save_state();
     load_state();
+
+#ifdef _WIN32
+    usb::set_right(std::string {uuid}, false);
+#endif
 
     if (removed) {
       auto session = rtsp_stream::find_session(uuid);

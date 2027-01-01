@@ -41,6 +41,7 @@
 #include "uuid.h"
 
 #ifdef _WIN32
+  #include "platform/windows/usb.h"
   #include "platform/windows/utils.h"
 #endif
 
@@ -872,6 +873,9 @@ namespace confighttp {
     output_tree["named_certs"] = named_certs;
 #ifdef _WIN32
     output_tree["platform"] = "windows";
+    auto usb_driver = usb::driver();
+    output_tree["usb_driver"] = usb_driver.state;
+    output_tree["usb_driver_version"] = usb_driver.version;
 #endif
     output_tree["status"] = true;
     send_response(response, output_tree);
