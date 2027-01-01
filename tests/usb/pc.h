@@ -74,9 +74,13 @@ namespace usb_test {
     return ended;
   }
 
+  inline const usb::driver_t &installed() {
+    static const auto found = usb::host_t().driver();
+    return found;
+  }
+
   inline std::string tool() {
-    static const auto path = usb::host_t().driver().tool.string();
-    return "\"" + path + "\"";
+    return "\"" + installed().tool.string() + "\"";
   }
 
   inline std::string in_registry() {
@@ -682,9 +686,9 @@ namespace usb_test {
 
   inline void first_plug(desk_t &desk, std::shared_ptr<disk_t> disk, std::uint32_t chunk) {
     part("plugging in, " + size_name(chunk));
-    auto driver = usb::driver();
-    check("our code finds the real driver", driver.state == "ready" && !driver.version.empty(), driver.state + " " + driver.version);
-    note("driver " + driver.version);
+    auto about = desk.place.status();
+    check("the server finds the real driver", about["driver"] == "ready" && !installed().version.empty() && about["driver_version"] == installed().version, about.dump());
+    note("driver " + installed().version);
     check("the registry has nothing for this stick before", in_registry() == "nothing", in_registry());
     auto from = clock_t_::now();
     cable_t cable(desk.place, std::make_shared<stick_t>(disk), "1-2", "laptop", "storage", fields(chunk));
@@ -807,6 +811,13 @@ namespace usb_test {
       if (thread.joinable()) {
         thread.join();
       }
+    }
+
+    bool runs() const {
+      return eventually([this] {
+               return moved > 8 * MB || over;
+             }) &&
+             !over;
     }
 
     bool ends_with_an_error() const {

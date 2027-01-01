@@ -324,13 +324,12 @@ namespace {
       auto stranger = try_to_ask(HTTPS_PORT, &creds_of("stranger"), path, headers);
       check(what + " with an unknown certificate gets 401", rejected(stranger), said(stranger));
     }
-    auto driver = usb::driver();
     for (const auto &one : PAIRED) {
       bool may = one.perm.value_or(FIRST) & USB;
       auto answer = program.connect(one.name).ask("GET", "/usb/status");
       auto value = answer.value();
       check("status for \"" + one.name + "\" says " + (may ? "allowed" : "not allowed"),
-            answer.status == 200 && value["allowed"] == may && value["driver"] == "ready" && value["driver_version"] == driver.version && value["devices"].empty(),
+            answer.status == 200 && value["allowed"] == may && value["driver"] == "ready" && value["driver_version"] == installed().version && value["devices"].empty(),
             said(answer));
       if (!may) {
         cable_t cable(program, std::make_shared<stick_t>(std::make_shared<disk_t>("RZ0000000002", 16 * MB)), "1-2", one.name);
@@ -345,9 +344,8 @@ namespace {
     auto closed = try_to_ask(CONFIG_PORT, nullptr, "/api/clients/list");
     check("without a login there is no list", closed.status == 401 && closed.body.find("named_certs") == closed.body.npos, said(closed));
     auto list = program.clients();
-    auto driver = usb::driver();
     check("usb_driver is ready", list.value("usb_driver", "") == "ready", list.value("usb_driver", "nothing"));
-    check("usb_driver_version is the installed one", !driver.version.empty() && list.value("usb_driver_version", "") == driver.version, list.value("usb_driver_version", "nothing") + " and " + driver.version);
+    check("usb_driver_version is the installed one", !installed().version.empty() && list.value("usb_driver_version", "") == installed().version, list.value("usb_driver_version", "nothing") + " and " + installed().version);
     check("a first device has every right but this one", FIRST == (ALL & ~USB) && program.client("first").value("perm", 0u) == FIRST, program.client("first").dump());
     check("a device from before the rights has the same", program.client("old").value("perm", 0u) == FIRST, program.client("old").dump());
     check("a new device has the default rights, without this one", !(DEFAULT & USB) && program.client("new").value("perm", 0u) == DEFAULT, program.client("new").dump());
@@ -369,11 +367,7 @@ namespace {
     check("each sees only its own", program.status("laptop")["devices"].size() == 1 && program.status("tablet")["devices"].size() == 1);
     auto port = recorded_port(desk.record, "1-2");
     writer_t writer(letter);
-    check("a write is running", eventually([&] {
-            return writer.moved > 8 * MB || writer.over;
-          }) &&
-                                  !writer.over,
-          error_text(writer.error));
+    check("a write is running", writer.runs(), error_text(writer.error));
     auto from = clock_t_::now();
     check("the app takes the right away", program.set_right("laptop", false));
     check("the connection is closed", cable.closed_within(5s));
@@ -513,16 +507,23 @@ namespace {
     std::function<void(program_t &)> act;
     DWORD code;
     bool comes_back;
+    bool busy;
   };
 
   void clean_end(program_t &program, desk_t &desk, std::shared_ptr<disk_t> disk, watches_t &watches, const ending_t &ending) {
-    part(ending.what + " with a stick plugged in");
+    const auto title = ending.what + (ending.busy ? " in the middle of a write" : " with a stick plugged in");
+    part(title);
     cable_t cable(program, std::make_shared<stick_t>(disk), "1-2", "laptop", "storage", fields(MB));
     auto letter = desk.ready(cable) ? wait_letter(disk->serial) : L'\0';
     check("plugged in, with its size in the registry", letter && in_registry() == std::to_string(MB), desk.why(cable) + " " + in_registry());
     auto port = recorded_port(desk.record, "1-2");
     process_t process(program.service.program());
     check("the program is found", !!process, error_text(GetLastError()));
+    std::optional<writer_t> writer;
+    if (ending.busy) {
+      writer.emplace(letter);
+      check("a write is running", writer->runs(), error_text(writer->error));
+    }
     auto from = clock_t_::now();
     ending.act(program);
     bool ended = process.ended_within(25s);
@@ -532,10 +533,14 @@ namespace {
     check("with its normal code", process.code() == ending.code, std::to_string(process.code()));
     note("ended after " + ms(took) + " with code " + std::to_string(process.code()));
     check("the laptop's connection is closed", cable.closed_within(3s));
-    desk.let_go(ending.what, disk->serial, "1-2");
+    if (writer) {
+      check("Windows ends the write with an error", writer->ends_with_an_error(), error_text(writer->error));
+      writer.reset();
+    }
+    desk.let_go(title, disk->serial, "1-2");
     check("nothing stays in the registry", registry_becomes("nothing"), in_registry());
     check("and no note for the next start", !fs::exists(desk.record));
-    watch(watches, "after " + ending.what, port);
+    watch(watches, "after " + title, port);
     program.new_login();
     if (!ending.comes_back) {
       check("the service has stopped", program.service.stopped_within(30s));
@@ -547,17 +552,21 @@ namespace {
   }
 
   void hard_kill(program_t &program, desk_t &desk, std::shared_ptr<disk_t> disk, watches_t &watches) {
-    part("a hard kill with a stick plugged in");
+    part("a hard kill in the middle of a write");
     cable_t cable(program, std::make_shared<stick_t>(disk), "1-2", "laptop", "storage", fields(MB));
     auto letter = desk.ready(cable) ? wait_letter(disk->serial) : L'\0';
     check("plugged in for the kill", letter != 0, desk.why(cable));
     process_t process(program.service.program());
+    writer_t writer(letter);
+    check("a write is running", writer.runs(), error_text(writer.error));
     check("the program is killed", process.kill() && process.ended_within(5s), error_text(GetLastError()));
     auto from = clock_t_::now();
     auto port = recorded_port(desk.record, "1-2");
     check("its note is still there", port != 0);
     check("and so is the transfer size in the registry", in_registry() == std::to_string(MB), in_registry());
     program.keep_log();
+    check("Windows ends the write with an error", writer.ends_with_an_error(), error_text(writer.error));
+    writer.stop();
     program.new_login();
     check("the service starts it again", program.answers());
     note("answers again after " + ms(since(from)));
@@ -614,17 +623,26 @@ namespace {
          program.service.ask_to_stop();
        },
        0,
+       false,
        false},
+      {"stopping the service", [](program_t &program) {
+         program.service.ask_to_stop();
+       },
+       0,
+       false,
+       true},
       {"restarting from the app", [](program_t &program) {
          program.ask("POST", "/api/restart", json::object());
        },
        0,
-       true},
+       true,
+       false},
       {"quitting from the app", [](program_t &program) {
          program.ask("POST", "/api/quit", json::object());
        },
        ERROR_SHUTDOWN_IN_PROGRESS,
-       false}
+       false,
+       true}
     };
     for (const auto &ending : endings) {
       step(ending.what, [&] {
